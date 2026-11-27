@@ -20,27 +20,20 @@ tc_features:
 backend: "jax"
 hardware_requirements:
   gpu: false
-  min_memory: "4 GB (recommended)"
+  min_memory: "4 GB"
 card_title: "Figure 1 · W-state tomography"
-summary: "At 20 qubits, finite-shot RBMs estimate W-state populations and learn relative phases from Z, XX, and XY measurements."
-description: >-
-  Reproduces the 20-qubit W-state experiments in Figure 1 with three seeds.
-  A bond-two MPS produces 50, 1,000, and 20,000 nested Z-basis shots for the
-  positive state and 6,400 shots per basis across 39 bases for the random-phase
-  state. Unrestricted RBMs learn amplitudes with block Gibbs SGD and phases
-  with a damped empirical natural gradient. The phase fit and Z-only control
-  share the same amplitude fit. The figures report absolute overlap,
-  unconditional single-excitation probabilities, and relative phases.
+summary: "At 20 qubits, direct XX/XY phase estimates reach higher W-state overlap than the subsequent 48 training steps."
+description: "Figure 1 at 20 qubits with three seeds. The positive W overlap panel shows each seed and their arithmetic mean across six Z-shot budgets (50, 1,000, 5,000, 10,000, 15,000, 20,000). The middle panel shows the site-wise arithmetic mean of single-excitation probabilities over the three seeds at 50, 1,000 and 20,000 shots. A bond-two MPS supplies the measurements, including 6,400 shots per basis in 39 bases for random-phase W states. At fixed RBM amplitudes, the direct XX/XY phase estimate reaches absolute overlap 0.983–0.987. After 48 natural-gradient updates the overlap falls to 0.947–0.972; the paper reports 0.997."
 outputs:
-  - target: "Figure 1: overlap, populations, and measurement-basis comparison"
-    path: outputs/result.png
-    script: main.py
+  - target: "Figure 1: overlap, populations, and paired phase estimates"
+    path: "outputs/result.png"
+    script: "main.py"
   - target: "Figure 1: relative-phase reconstruction"
-    path: outputs/phases.png
-    script: main.py
+    path: "outputs/phases.png"
+    script: "main.py"
   - target: "Per-seed overlaps, populations, and phases"
-    path: outputs/metrics.json
-    script: main.py
+    path: "outputs/metrics.json"
+    script: "main.py"
   - target: "Simulated measurements and fitted parameters"
-    path: outputs/raw_data.npz
-    script: main.py
+    path: "outputs/raw_data.npz"
+    script: "main.py"

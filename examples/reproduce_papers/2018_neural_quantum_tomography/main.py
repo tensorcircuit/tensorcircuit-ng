@@ -1,6 +1,8 @@
-"""Torlai et al., Figure 1: unrestricted RBM tomography of a 20-qubit W state.
-
-Run with JAX and Optax. Simulated projective measurements come from a bond-two
+"""Reproduction of "Neural-network quantum state tomography"
+Link: https://arxiv.org/abs/1703.05334
+Description:
+Reproduce the 20-qubit W-state tomography experiments in Figure 1 using
+TensorCircuit-NG, JAX and Optax. Projective measurements come from a bond-two
 TensorCircuit MPS. Training uses Monte Carlo amplitude updates followed by a
 local natural gradient for the phase. Exact normalization is used for evaluation.
 """
@@ -38,7 +40,8 @@ import tensorcircuit as tc
 
 N = 20
 SEEDS = (0, 1, 2)
-SHOTS = (50, 1000, 20000)
+POPULATION_SHOTS = (50, 1000, 20000)
+SHOTS = (50, 1000, 5000, 10000, 15000, 20000)
 PHASE_SHOTS = 6400
 
 
@@ -82,7 +85,13 @@ def run_seed(seed, sampler, train_amplitude):
     positive = sample_basis(sampler, w_tensors(np.zeros(N)), SHOTS[-1], positive_rng)
     target = target_rng.uniform(-np.pi, np.pi, N)
     phased = sample_bases(sampler, target, PHASE_SHOTS, phase_rng)
-    init_key, phase_init_key, *fit_keys = jax.random.split(jax.random.key(seed), 6)
+    init_key, phase_init_key, key_50, key_1000, key_20000, phase_amplitude_key = (
+        jax.random.split(jax.random.key(seed), 6)
+    )
+    fit_keys = dict(zip(POPULATION_SHOTS, (key_50, key_1000, key_20000)))
+    for shots in SHOTS:
+        if shots not in fit_keys:
+            fit_keys[shots] = jax.random.fold_in(key_20000, shots)
     initial = 0.1 * jax.random.normal(init_key, (N * (N + 2),), dtype=np.float32)
     initial = initial.at[: 2 * N].set(0)
     phase_init = 0.1 * jax.random.normal(
@@ -96,7 +105,9 @@ def run_seed(seed, sampler, train_amplitude):
             initial,
             key,
         )
-        for data, key in zip(data_sets, fit_keys)
+        for data, key in zip(
+            data_sets, [fit_keys[s] for s in SHOTS] + [phase_amplitude_key]
+        )
     ]
     terms, coefficients, counts, angles = phase_data(phased, N)
     phase = fit_phase(amplitudes[-1], phase_init, terms, coefficients, counts, angles)
@@ -120,6 +131,9 @@ def run_seed(seed, sampler, train_amplitude):
         "complex": {
             "overlap": overlap(phase_probability, learned - target),
             "z_only_overlap": overlap(phase_probability, -target),
+            "direct_phase_overlap": overlap(
+                phase_probability, K.numpy(angles) - target
+            ),
             "single_excitation_mass": float(phase_probability.sum()),
             "phase_rms_radians": float(
                 np.sqrt(np.mean(np.angle(np.exp(1j * (learned - target))) ** 2))
@@ -143,21 +157,40 @@ def plot_results(records, output):
     plt.rcParams.update({"axes.spines.top": False, "axes.spines.right": False})
     fig, axes = plt.subplots(1, 3, figsize=(13.5, 4), layout="constrained")
     values = np.array([[r["overlap"] for r in row["positive"]] for row in records])
-    axes[0].scatter(
-        np.tile(SHOTS, len(SEEDS)), values.ravel(), color="#5091bb", alpha=0.6
+    markers = ("o", "s", "^")
+    for row, overlaps, marker in zip(records, values, markers):
+        axes[0].plot(
+            SHOTS, overlaps, marker=marker, linewidth=1, label=f"Seed {row['seed']}"
+        )
+    axes[0].plot(
+        SHOTS, values.mean(axis=0), "D--", color="#b8b8b8", zorder=1, label="Mean"
     )
-    axes[0].plot(SHOTS, values.mean(axis=0), "o-", color="#14567c", label="Mean")
     axes[0].set(
         xscale="log",
         xticks=SHOTS,
-        xticklabels=["50", "1,000", "20,000"],
+        xticklabels=["50", "1k", "5k", "10k", "15k", "20k"],
         xlabel="Z training shots",
         ylabel="Overlap",
         title="Positive W",
     )
-    axes[0].legend()
+    axes[0].tick_params(axis="x", labelrotation=40)
+    detail = axes[0].inset_axes([0.54, 0.33, 0.41, 0.32])
+    for overlaps, marker in zip(values, markers):
+        detail.plot(SHOTS[1:], overlaps[1:], marker=marker, linewidth=1, markersize=3)
+    detail.plot(
+        SHOTS[1:],
+        values.mean(axis=0)[1:],
+        "D--",
+        color="#b8b8b8",
+        markersize=3,
+        zorder=1,
+    )
+    detail.set(xticks=[1000, 10000, 20000], xticklabels=["1k", "10k", "20k"])
+    detail.tick_params(labelsize=8)
+    axes[0].legend(loc="lower right", fontsize=8, ncol=2)
     sites = np.arange(1, N + 1)
-    for index, shots in enumerate(SHOTS):
+    for shots in POPULATION_SHOTS:
+        index = SHOTS.index(shots)
         populations = [row["positive"][index]["populations"] for row in records]
         axes[1].plot(
             sites, np.mean(populations, axis=0), ".-", label=f"{shots:,} shots"
@@ -165,26 +198,35 @@ def plot_results(records, output):
     axes[1].axhline(1 / N, color="0.3", linestyle=":", label="Exact")
     axes[1].set(
         xlabel="Excited site",
+        xticks=[1, 5, 10, 15, 20],
         ylabel="Unconditional probability",
-        title="Single-excitation populations",
+        title="Single-excitation populations\nArithmetic mean over three seeds",
         ylim=(0, None),
     )
     axes[1].legend(fontsize=8)
-    for column, key, label in [
-        (0, "z_only_overlap", "Z only"),
-        (1, "overlap", "Z + XX + XY"),
-    ]:
-        positions = column + np.linspace(-0.06, 0.06, len(SEEDS))
-        axes[2].scatter(
-            positions, [row["complex"][key] for row in records], label=label
+    zoom = axes[2].inset_axes([0.55, 0.16, 0.40, 0.35])
+    for row, marker in zip(records, markers):
+        phase = row["complex"]
+        paired = [
+            phase["z_only_overlap"],
+            phase["direct_phase_overlap"],
+            phase["overlap"],
+        ]
+        (line,) = axes[2].plot(
+            range(3), paired, marker=marker, label=f"Seed {row['seed']}"
         )
+        zoom.plot([1, 2], paired[1:], marker=marker, color=line.get_color())
+    zoom.set(
+        xticks=[1, 2], xticklabels=["Direct", "48 steps"], yticks=[0.95, 0.97, 0.99]
+    )
+    zoom.tick_params(labelsize=8)
+    axes[2].legend(loc="upper left", fontsize=8)
     axes[2].set(
-        xticks=[0, 1],
-        xticklabels=["Z only", "Z + XX + XY"],
-        xlim=(-0.3, 1.3),
+        xticks=[0, 1, 2],
+        xticklabels=["Z only", "Direct XX/XY", f"{PHASE_STEPS} phase updates"],
         ylim=(0, 1.04),
         ylabel="Overlap",
-        title="Random-phase W",
+        title=f"Random-phase W\n{PHASE_SHOTS:,} shots per basis · {2 * N - 1} bases",
     )
     fig.suptitle("W-state tomography at 20 qubits · three seeds")
     fig.savefig(output / "result.png", dpi=160)

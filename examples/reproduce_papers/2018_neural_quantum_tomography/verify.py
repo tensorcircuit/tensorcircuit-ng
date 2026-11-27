@@ -161,6 +161,20 @@ def preflight():
     print(json.dumps(result, indent=2))
 
 
+def direct_phases(rows, powers):
+    """Infer phase differences from individual shots with zero outcomes off the pair."""
+    differences = []
+    for site, (xx, xy) in enumerate(rows.reshape(-1, 2, rows.shape[-1])):
+        left, right = powers[site : site + 2]
+        parity_means = []
+        for shots in (xx, xy):
+            pair = shots[(shots & ~(left | right)) == 0]
+            odd = ((pair & left) != 0) ^ ((pair & right) != 0)
+            parity_means.append(1 - 2 * odd.mean())
+        differences.append(np.arctan2(parity_means[1], parity_means[0]))
+    return np.r_[0.0, np.cumsum(differences)]
+
+
 def verify_saved(output):
     """Recompute the published probabilities, overlaps and phase errors from the archive."""
     metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
@@ -168,7 +182,11 @@ def verify_saved(output):
     n = protocol["qubits"]
     assert n == 20
     assert protocol["seeds"] == [0, 1, 2]
-    assert protocol["positive_shots"] == [50, 1000, 20000]
+    assert protocol["positive_shots"] in (
+        [50, 1000, 20000],
+        [50, 1000, 5000, 10000, 15000, 20000],
+    )
+    positive_count = len(protocol["positive_shots"])
     assert protocol["phase_bases"] == 39 and protocol["phase_shots_per_basis"] == 6400
     count = len(protocol["seeds"])
     size = n * (n + 2)
@@ -179,7 +197,10 @@ def verify_saved(output):
         amplitude, phase = raw["amplitude_parameters"], raw["phase_parameters"]
     assert positive.shape == (count, 20000) and phased.shape == (count, 39, 6400)
     assert positive.dtype == phased.dtype == np.uint32
-    assert amplitude.shape == (count, 4, size) and phase.shape == (count, size)
+    assert amplitude.shape == (count, positive_count + 1, size) and phase.shape == (
+        count,
+        size,
+    )
     assert np.isfinite(amplitude).all() and np.isfinite(phase).all()
     assert np.array_equal(np.unique(positive), np.sort(powers))
     assert np.array_equal(np.unique(phased[:, 0]), np.sort(powers))
@@ -189,7 +210,7 @@ def verify_saved(output):
         assert (outcomes < 2**n).all()
         assert np.isin(outcomes & mask, np.r_[0, powers]).all()
 
-    partitions = np.full((count, 4), -np.inf)
+    partitions = np.full(amplitude.shape[:2], -np.inf)
     block = 32768
     for start in range(0, 2**n, block):
         states = np.arange(start, start + block)
@@ -215,7 +236,7 @@ def verify_saved(output):
             compare(row["populations"], probability)
             compare(row["single_excitation_mass"], probability.sum())
             coefficients = np.sqrt(probability / n)
-            if fit < 3:
+            if fit < positive_count:
                 compare(row["overlap"], coefficients.sum())
                 continue
             seed = record["seed"]
@@ -229,6 +250,11 @@ def verify_saved(output):
             compare(row["learned_relative_phase"], learned)
             compare(row["phase_rms_radians"], np.sqrt(np.mean(error**2)))
             compare(row["overlap"], abs(coefficients @ np.exp(1j * error)))
+            direct = direct_phases(phased[run, 1:], powers)
+            compare(
+                row["direct_phase_overlap"],
+                abs(coefficients @ np.exp(1j * (direct - target))),
+            )
             compare(row["z_only_overlap"], abs(coefficients @ np.exp(-1j * target)))
     print(
         f"Verified encoding, populations, overlaps and relative phases for {count} seeds."
