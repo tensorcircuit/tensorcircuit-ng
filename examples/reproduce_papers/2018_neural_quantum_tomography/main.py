@@ -158,34 +158,36 @@ def plot_results(records, output):
     fig, axes = plt.subplots(1, 3, figsize=(13.5, 4), layout="constrained")
     values = np.array([[r["overlap"] for r in row["positive"]] for row in records])
     markers = ("o", "s", "^")
+    shot_labels = ["50", "1k", "5k", "10k", "15k", "20k"]
     for row, overlaps, marker in zip(records, values, markers):
         axes[0].plot(
-            SHOTS, overlaps, marker=marker, linewidth=1, label=f"Seed {row['seed']}"
+            shot_labels,
+            overlaps,
+            marker=marker,
+            linewidth=1,
+            label=f"Seed {row['seed']}",
         )
     axes[0].plot(
-        SHOTS, values.mean(axis=0), "D--", color="#b8b8b8", zorder=1, label="Mean"
+        shot_labels, values.mean(axis=0), "D--", color="#b8b8b8", zorder=1, label="Mean"
     )
     axes[0].set(
-        xscale="log",
-        xticks=SHOTS,
-        xticklabels=["50", "1k", "5k", "10k", "15k", "20k"],
-        xlabel="Z training shots",
+        xlabel="Z training shots (equally spaced budgets)",
         ylabel="Overlap",
         title="Positive W",
     )
-    axes[0].tick_params(axis="x", labelrotation=40)
-    detail = axes[0].inset_axes([0.54, 0.33, 0.41, 0.32])
+    detail = axes[0].inset_axes([0.45, 0.33, 0.50, 0.32])
     for overlaps, marker in zip(values, markers):
-        detail.plot(SHOTS[1:], overlaps[1:], marker=marker, linewidth=1, markersize=3)
+        detail.plot(
+            shot_labels[1:], overlaps[1:], marker=marker, linewidth=1, markersize=3
+        )
     detail.plot(
-        SHOTS[1:],
+        shot_labels[1:],
         values.mean(axis=0)[1:],
         "D--",
         color="#b8b8b8",
         markersize=3,
         zorder=1,
     )
-    detail.set(xticks=[1000, 10000, 20000], xticklabels=["1k", "10k", "20k"])
     detail.tick_params(labelsize=8)
     axes[0].legend(loc="lower right", fontsize=8, ncol=2)
     sites = np.arange(1, N + 1)

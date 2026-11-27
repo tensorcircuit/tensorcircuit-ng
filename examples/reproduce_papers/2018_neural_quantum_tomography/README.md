@@ -41,7 +41,7 @@ Positive W state, absolute overlap by Z training budget.
 | 15,000 | 0.98370 | 0.98419 | 0.98455 | 0.98415 |
 | 20,000 | 0.98665 | 0.98748 | 0.98808 | 0.98740 |
 
-Across the measured budgets from 1,000 to 15,000 shots, mean overlap decreases. All three seeds then rise from 15,000 to 20,000 shots. The left panel connects the measured points for each seed; light-gray diamonds and a dashed line show their arithmetic mean. The inset expands the 1,000–20,000-shot range.
+Across the measured budgets from 1,000 to 15,000 shots, mean overlap decreases. All three seeds then rise from 15,000 to 20,000 shots. The left panel and its inset space the shot budgets equally. Each colored line connects one seed’s measured overlaps, and light-gray diamonds joined by a dashed line show their arithmetic mean. The inset expands the 1,000–20,000-shot range.
 
 Random-phase W state, absolute overlap at fixed fitted amplitudes.
 
