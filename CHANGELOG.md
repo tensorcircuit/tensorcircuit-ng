@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Add backend methods `unstack` and `unstack_scalars`; splitting parameters once with `unstack_scalars` instead of indexing them at every gate can accelerate JAX jit compilation.
+
+## v1.11.0
+
 ### Changed
 
 - **Migration:** cloud `set_token` keeps tokens in the current process unless `cached=True`. Tokens are looked up from `set_token`, then `TC_TOKEN_<PROVIDER>`, then the auth file; the generic `TC_TOKEN` is no longer read.
@@ -28,13 +34,15 @@
 
 - Add `DMCircuit2.apply_superoperator` to apply a channel given as a superoperator.
 
-- Add `tc.timeevol.mesolve` for differentiable Lindblad evolution of dense density matrices with static or time-dependent Hamiltonians and collapse operators on JAX with diffrax. The diffrax ODE solvers also accept `dtmax` to bound the internal step size and `jump_ts` for known discontinuities.
+- Add `tc.timeevol.mesolve` for differentiable Lindblad evolution of dense density matrices on JAX with diffrax, including Hermitian `LinearOperator` Hamiltonians and user-defined vectorized generators through `mode="raw"`. Add `tc.quantum.Lindblad2PauliStringSum` to translate Pauli Hamiltonians and jumps, each represented as `(structures, weights)`, for use with `PauliStringSum2MVP`. The diffrax ODE solvers also accept `dtmax` to bound the internal step size and `jump_ts` for known discontinuities.
 
 - Add `delay_instruction(*index, duration, unit="ns")` for idling qubits, stored in nanoseconds, with no effect on simulation. `to_qiskit` and `from_qiskit` convert it from and to the qiskit `Delay` in SI units; a `Delay` in `dt` is skipped with a warning. `to_openqasm` raises on delays, since OpenQASM 2 cannot hold their unit. The `lqcloud` provider sends it as the native `delay`, and `properties_to_target` supports it.
 
 - `to_qir(enable_instruction=True)` returns the gates and instructions in time order, which `from_qir`, `append_from_qir` and `qir2qiskit` accept.
 
 - Add the LQCloud (逻辑比特) cloud provider `lqcloud`, compiling circuits locally to native gates, with native batch submission and `batch_expectation_ps`; install the `lqcloud` SDK separately.
+
+- Add the Qboson (玻色量子) cloud provider `qboson`, running Ising problems `source=J` or `source={"J": J, "h": h}` on the coherent Ising machine `qboson::cim` and returning low energy spin configurations as bitstrings; install the `kaiwu` SDK separately.
 
 - Add noise aware layout by default for the `lqcloud` provider and `batch_expectation_ps`, via `compiler.qiskit_compiler.properties_to_target` and `DefaultCompiler(properties=...)`; qubits and couplers of unknown errors are not used.
 
