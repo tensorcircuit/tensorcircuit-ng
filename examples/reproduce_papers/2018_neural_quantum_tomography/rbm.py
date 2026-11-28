@@ -8,7 +8,7 @@ import optax
 from measurements import unpack_bits
 import tensorcircuit as tc
 
-AMPLITUDE_STEPS = 200_000
+AMPLITUDE_EPOCHS = 43_000
 AMPLITUDE_BATCH = 128
 AMPLITUDE_RATE = 0.1
 PHASE_STEPS = 48
@@ -28,6 +28,11 @@ def log_weight(parameters, visible):
     return visible @ bias + K.sum(
         jax.nn.softplus(visible @ weights.T + hidden), axis=-1
     )
+
+
+def batches_per_epoch(shots):
+    """Draw one minibatch even when the shot budget is smaller than a batch."""
+    return max(1, shots // AMPLITUDE_BATCH)
 
 
 def make_amplitude_trainer():
@@ -65,8 +70,11 @@ def make_amplitude_trainer():
         def update(_, carry):
             return step(data, carry)
 
+        def epoch(_, carry):
+            return jax.lax.fori_loop(0, batches_per_epoch(data.shape[0]), update, carry)
+
         return jax.lax.fori_loop(
-            0, AMPLITUDE_STEPS, update, (parameters, optimizer.init(parameters), rng)
+            0, AMPLITUDE_EPOCHS, epoch, (parameters, optimizer.init(parameters), rng)
         )[0]
 
     return K.jit(train)

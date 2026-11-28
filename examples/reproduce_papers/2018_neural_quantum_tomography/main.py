@@ -26,11 +26,12 @@ from measurements import (
 )
 from rbm import (
     AMPLITUDE_BATCH,
+    AMPLITUDE_EPOCHS,
     AMPLITUDE_RATE,
-    AMPLITUDE_STEPS,
     FISHER_DIAGONAL,
     PHASE_RATE,
     PHASE_STEPS,
+    batches_per_epoch,
     fit_phase,
     log_weight,
     make_amplitude_trainer,
@@ -173,7 +174,7 @@ def plot_results(records, output):
     axes[0].set(
         xlabel="Z training shots (equally spaced budgets)",
         ylabel="Overlap",
-        title="Positive W",
+        title=f"Positive W · {AMPLITUDE_EPOCHS:,} amplitude epochs",
     )
     detail = axes[0].inset_axes([0.45, 0.33, 0.50, 0.32])
     for overlaps, marker in zip(values, markers):
@@ -198,6 +199,7 @@ def plot_results(records, output):
             sites, np.mean(populations, axis=0), ".-", label=f"{shots:,} shots"
         )
     axes[1].axhline(1 / N, color="0.3", linestyle=":", label="Exact")
+    axes[1].margins(y=0.30)
     axes[1].set(
         xlabel="Excited site",
         xticks=[1, 5, 10, 15, 20],
@@ -205,7 +207,7 @@ def plot_results(records, output):
         title="Single-excitation populations\nArithmetic mean over three seeds",
         ylim=(0, None),
     )
-    axes[1].legend(fontsize=8)
+    axes[1].legend(loc="upper center", ncol=2, fontsize=8)
     zoom = axes[2].inset_axes([0.55, 0.16, 0.40, 0.35])
     for row, marker in zip(records, markers):
         phase = row["complex"]
@@ -218,9 +220,7 @@ def plot_results(records, output):
             range(3), paired, marker=marker, label=f"Seed {row['seed']}"
         )
         zoom.plot([1, 2], paired[1:], marker=marker, color=line.get_color())
-    zoom.set(
-        xticks=[1, 2], xticklabels=["Direct", "48 steps"], yticks=[0.95, 0.97, 0.99]
-    )
+    zoom.set(xticks=[1, 2], xticklabels=["Direct", "48 steps"])
     zoom.tick_params(labelsize=8)
     axes[2].legend(loc="upper left", fontsize=8)
     axes[2].set(
@@ -259,21 +259,9 @@ def plot_results(records, output):
     plt.close(fig)
 
 
-def main():
-    """Run the registered experiment and save its figure data."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--output", type=Path, default=Path(__file__).parent / "outputs"
-    )
-    output = parser.parse_args().output
+def save_results(records, samples, output):
+    """Write the protocol, measurements, fitted parameters and both figures."""
     output.mkdir(parents=True, exist_ok=True)
-    matplotlib.use("Agg")
-    tc.set_backend("jax")
-    sampler = make_sampler()
-    train_amplitude = make_amplitude_trainer()
-    records, samples = zip(
-        *(run_seed(seed, sampler, train_amplitude) for seed in SEEDS)
-    )
     metrics = {
         "protocol": {
             "qubits": N,
@@ -281,7 +269,12 @@ def main():
             "positive_shots": SHOTS,
             "phase_shots_per_basis": PHASE_SHOTS,
             "phase_bases": 2 * N - 1,
-            "amplitude_steps": AMPLITUDE_STEPS,
+            "amplitude_epochs": AMPLITUDE_EPOCHS,
+            "positive_amplitude_steps": [
+                AMPLITUDE_EPOCHS * batches_per_epoch(shots) for shots in SHOTS
+            ],
+            "phase_state_amplitude_steps": AMPLITUDE_EPOCHS
+            * batches_per_epoch(PHASE_SHOTS),
             "amplitude_batch": AMPLITUDE_BATCH,
             "amplitude_rate": AMPLITUDE_RATE,
             "phase_steps": PHASE_STEPS,
@@ -298,6 +291,23 @@ def main():
         json.dumps(metrics, indent=2) + "\n", encoding="utf-8"
     )
     plot_results(records, output)
+
+
+def main():
+    """Run the registered experiment and save its figure data."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output", type=Path, default=Path(__file__).parent / "outputs"
+    )
+    output = parser.parse_args().output
+    matplotlib.use("Agg")
+    tc.set_backend("jax")
+    sampler = make_sampler()
+    train_amplitude = make_amplitude_trainer()
+    records, samples = zip(
+        *(run_seed(seed, sampler, train_amplitude) for seed in SEEDS)
+    )
+    save_results(records, samples, output)
 
 
 if __name__ == "__main__":

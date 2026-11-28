@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import jax
 import numpy as np
 import optax
 from scipy.special import logsumexp
@@ -156,6 +157,13 @@ def verify_phase_math():
 def preflight():
     """Run sampling and gradient checks before starting the expensive fits."""
     tc.set_backend("jax")
+    assert [rbm.batches_per_epoch(s) for s in (50, 128, 255, 256, 6400)] == [
+        1,
+        1,
+        1,
+        2,
+        50,
+    ]
     result = verify_sampler()
     result.update(verify_phase_math())
     print(json.dumps(result, indent=2))
@@ -175,6 +183,37 @@ def direct_phases(rows, powers):
     return np.r_[0.0, np.cumsum(differences)]
 
 
+def phase_training_nll(seed, streams, powers, direct, amplitude, phase, log_partition):
+    """Evaluate the normalized training loss before and after the phase fit."""
+    n = len(powers)
+    key = jax.random.split(jax.random.key(seed), 6)[1]
+    initial = np.asarray(
+        0.1 * jax.random.normal(key, phase.shape, dtype=np.float32)
+    ).astype(float)
+    initial[:n] = 0
+    hidden = reference_log_weight(initial, np.eye(n))
+    initial[:n] = 2 * direct - (hidden - hidden[0])
+    h = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
+    rotations = (np.kron(h, h), np.kron(h, h @ np.diag([1, -1j])))
+    loss = np.zeros(2)
+    for setting, stream in enumerate(streams):
+        site, axis = divmod(setting, 2)
+        left, right = powers[site : site + 2]
+        observed, counts = np.unique(stream.astype(np.int64), return_counts=True)
+        outside = observed & ~(left | right)
+        codes = outside[:, None] | np.array([0, right, left, left | right])
+        bits = ((codes[:, :, None] & powers) != 0).astype(float)
+        row = 2 * ((observed & left) != 0) + ((observed & right) != 0)
+        log_amplitude = (reference_log_weight(amplitude, bits) - log_partition) / 2
+        for i, parameters in enumerate((initial, phase)):
+            angle = reference_log_weight(parameters, bits) / 2
+            rotated = (rotations[axis][row] * np.exp(log_amplitude + 1j * angle)).sum(
+                axis=1
+            )
+            loss[i] -= counts @ np.log(abs(rotated) ** 2)
+    return loss / streams.size
+
+
 def verify_saved(output):
     """Recompute the published probabilities, overlaps and phase errors from the archive."""
     metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
@@ -188,6 +227,22 @@ def verify_saved(output):
     )
     positive_count = len(protocol["positive_shots"])
     assert protocol["phase_bases"] == 39 and protocol["phase_shots_per_basis"] == 6400
+    if "amplitude_epochs" in protocol:
+        assert (
+            protocol["amplitude_epochs"] == 43_000
+            and protocol["amplitude_batch"] == 128
+        )
+        assert protocol["positive_amplitude_steps"] == [
+            43_000,
+            301_000,
+            1_677_000,
+            3_354_000,
+            5_031_000,
+            6_708_000,
+        ]
+        assert protocol["phase_state_amplitude_steps"] == 2_150_000
+    else:
+        assert protocol["amplitude_steps"] > 0
     count = len(protocol["seeds"])
     size = n * (n + 2)
     powers = 1 << np.arange(n - 1, -1, -1)
@@ -256,6 +311,18 @@ def verify_saved(output):
                 abs(coefficients @ np.exp(1j * (direct - target))),
             )
             compare(row["z_only_overlap"], abs(coefficients @ np.exp(-1j * target)))
+            before, after = phase_training_nll(
+                seed,
+                phased[run, 1:],
+                powers,
+                direct,
+                amplitude[run, fit],
+                phase[run],
+                partitions[run, fit],
+            )
+            print(
+                f"Seed {seed}: XX/XY training NLL {before:.6f} -> {after:.6f} nats per shot"
+            )
     print(
         f"Verified encoding, populations, overlaps and relative phases for {count} seeds."
     )
