@@ -54,6 +54,8 @@ Random-phase W state, absolute overlap at fixed fitted amplitudes.
 
 With the same fitted amplitudes in each row, the 48 phase updates raise overlap for seed 0 and slightly lower it for seeds 1 and 2. Final overlaps range from 0.9891 to 0.9934. The paper reports 0.997. The independent verifier evaluates normalized training negative log-likelihood on the 38 rotated bases, in nats per shot. It falls from 4.304098 to 4.304070, from 4.312766 to 4.312737, and from 4.309456 to 4.309433 for seeds 0, 1, and 2. With amplitudes frozen, a phase adjustment can improve the fit to measured counts while lowering overlap with the exact state.
 
+A separate phase-only diagnostic continued from the saved 48-step models using the same amplitudes and XX/XY shots. At 384 steps the absolute overlaps were 0.99337, 0.99013, and 0.98934 for seeds 0, 1, and 2. Their arithmetic mean changed from 0.99096 at 48 steps to 0.99095 at 384 steps. Training negative log-likelihood decreased at every measured checkpoint (0, 12, 24, 48, 96, 192, and 384 steps) for each seed. The main figure reports the original 48-step endpoint.
+
 The released fits were produced in two stages on an Intel Core i7-13700HX CPU.
 
 | Measured stage | Elapsed wall time | Peak working set |
