@@ -54,7 +54,14 @@ Random-phase W state, absolute overlap at fixed fitted amplitudes.
 
 With the same fitted amplitudes in each row, the 48 phase updates raise overlap for seed 0 and slightly lower it for seeds 1 and 2. Final overlaps range from 0.9891 to 0.9934. The paper reports 0.997. The independent verifier evaluates normalized training negative log-likelihood on the 38 rotated bases, in nats per shot. It falls from 4.304098 to 4.304070, from 4.312766 to 4.312737, and from 4.309456 to 4.309433 for seeds 0, 1, and 2. With amplitudes frozen, a phase adjustment can improve the fit to measured counts while lowering overlap with the exact state.
 
-The released fits were produced in two stages on an Intel Core i7-13700HX CPU. The positive-state sweep took **78.3 min** from protocol registration to its last checkpoint with up to two workers, including checkpoint evaluations. The largest per-worker peak working set was **425.8 MiB**. A subsequent single process reused those 18 positive-state fits, checked the regenerated measurement streams against the archive, trained the three random-phase models, and wrote the figures and data. That stage took **943.8 s** from process launch to exit and used **632.9 MiB** peak working set. A fresh serial run of `main.py` trains all 21 amplitude models. Its end-to-end runtime has not been measured for this schedule. The gallery’s 4 GB memory budget allows for the environment and runtime variability. The measured environment used Python 3.11.16, JAX 0.7.0, Optax 0.2.8, NumPy 2.2.6, SciPy 1.17.1, and Matplotlib 3.11.0.
+The released fits were produced in two stages on an Intel Core i7-13700HX CPU.
+
+| Measured stage | Elapsed wall time | Peak working set |
+| --- | ---: | ---: |
+| Train 18 positive-W fits with up to two workers, from protocol registration to the last checkpoint, including checkpoint evaluations | 78.3 min | 425.8 MiB (largest individual worker) |
+| Check regenerated measurements, reuse those 18 fits, train the three random-phase models, and write figures and data, from process launch to exit | 943.8 s | 632.9 MiB (single process) |
+
+The measured stages total about 94.0 minutes. The combined peak memory of the parallel workers was not recorded. A fresh serial run of `main.py` trains all 21 amplitude models. Its end-to-end time and peak working set have not been measured for this schedule. The gallery’s 4 GB figure is a suggested memory budget. The measured environment used Python 3.11.16, JAX 0.7.0, Optax 0.2.8, NumPy 2.2.6, SciPy 1.17.1, and Matplotlib 3.11.0.
 
 ## Outputs
 

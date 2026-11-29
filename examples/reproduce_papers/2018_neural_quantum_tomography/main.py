@@ -1,4 +1,5 @@
-"""Reproduction of "Neural-network quantum state tomography"
+"""
+Reproduction of "Neural-network quantum state tomography"
 Link: https://arxiv.org/abs/1703.05334
 Description:
 Reproduce the 20-qubit W-state tomography experiments in Figure 1 using
