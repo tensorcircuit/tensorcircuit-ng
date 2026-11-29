@@ -6,14 +6,18 @@ modulepath = os.path.dirname(os.path.dirname(thisfile))
 
 sys.path.insert(0, modulepath)
 
+import itertools
+
 import numpy as np
 import pytest
+from scipy.linalg import expm
 from pytest_lazyfixture import lazy_fixture as lf
 
 import tensorcircuit as tc
 
 from tensorcircuit.applications.dqas import set_op_pool
 from tensorcircuit.applications.graphdata import get_graph
+from tensorcircuit.applications import layers
 from tensorcircuit.applications.layers import Hlayer, rxlayer, zzlayer
 from tensorcircuit.applications.vags import evaluate_vag
 from tensorcircuit.templates.ansatz import QAOA_ansatz_for_Ising
@@ -113,3 +117,19 @@ def test_ising_qaoa_cost_weights(backend):
     )
     expected = np.kron(mixer, mixer) @ cost_state
     np.testing.assert_allclose(tc.backend.numpy(circuit.state()), expected, atol=1e-6)
+
+
+def test_double_gate_rotation_convention(npb, highp):
+    paulis = {
+        "x": np.array([[0, 1], [1, 0]]),
+        "y": np.array([[0, -1j], [1j, 0]]),
+        "z": np.diag([1, -1]),
+    }
+    theta = 0.7
+    for a, b in itertools.product("xyz", repeat=2):
+        c = Circuit(2)
+        getattr(layers, a + b + "gate")(c, 0, 1, theta)
+        expected = expm(-0.5j * theta * np.kron(paulis[a], paulis[b]))
+        np.testing.assert_allclose(
+            tc.backend.numpy(c.matrix()), expected, atol=1e-12, err_msg=a + b
+        )
