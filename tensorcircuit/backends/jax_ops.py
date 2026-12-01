@@ -76,35 +76,30 @@ def jaxsvd_bwd(r: Sequence[Array], tangents: Sequence[Array]) -> Tuple[Array]:
     m = u.shape[-2]
     n = v.shape[-2]
 
-    F = s * s - (s * s)[:, None]
-    F = _safe_reciprocal(F) - jnp.diag(jnp.diag(_safe_reciprocal(F)))
-    # note the double character of ``jnp.diag``` ...
-    S = jnp.diag(s)
-    dAs = jnp.conj(u) @ jnp.diag(ds) @ jnp.transpose(v)
+    u_c = jnp.conj(u)
+    v_t = jnp.transpose(v)
+    s2 = s * s
+    F = _safe_reciprocal(s2 - s2[:, None])
+    F = F - jnp.diag(jnp.diag(F))
+    sinv = _safe_reciprocal(s)
 
-    J = F * (jnp.transpose(u) @ du)
-    dAu = jnp.conj(u) @ (J + jnp.transpose(jnp.conj(J))) @ S @ jnp.transpose(v)
-
-    K = F * (jnp.transpose(v) @ dv)
-    dAv = jnp.conj(u) @ S @ (K + jnp.conj(jnp.transpose(K))) @ jnp.transpose(v)
-
-    Sinv = jnp.diag(_safe_reciprocal(s))
-    L = jnp.diag(jnp.diag(jnp.transpose(v) @ dv)) @ Sinv
-    dAc = 1 / 2.0 * jnp.conj(u) @ (jnp.conj(L) - L) @ jnp.transpose(v)
-
-    grad_a = dAv + dAu + dAs + dAc
+    ut_du = jnp.transpose(u) @ du
+    J = F * ut_du
+    vt_dv = jnp.transpose(v) @ dv
+    K = F * vt_dv
+    diag_vd = jnp.diag(vt_dv)
+    inner = (
+        (J + jnp.transpose(jnp.conj(J))) * s[None, :]
+        + s[:, None] * (K + jnp.conj(jnp.transpose(K)))
+        + jnp.diag(ds + 0.5 * (jnp.conj(diag_vd) - diag_vd) * sinv)
+    )
+    grad_a = (u_c @ inner) @ v_t
 
     if m > n:
-        grad_a += (du - jnp.conj(u) @ (jnp.transpose(u) @ du)) @ Sinv @ jnp.transpose(v)
+        grad_a += ((du - u_c @ ut_du) * sinv[None, :]) @ v_t
     elif m < n:
-        grad_a += (
-            jnp.conj(u)
-            @ Sinv
-            @ (
-                jnp.transpose(jnp.conj(dv))
-                - (jnp.transpose(jnp.conj(dv)) @ jnp.conj(v)) @ jnp.transpose(v)
-            )
-        )
+        dv_h = jnp.transpose(jnp.conj(dv))
+        grad_a += (u_c * sinv[None, :]) @ (dv_h - (dv_h @ jnp.conj(v)) @ v_t)
     # m=n do nothing
 
     return (grad_a,)
