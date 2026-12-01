@@ -6,6 +6,10 @@
 
 - Add backend methods `unstack` and `unstack_scalars`; splitting parameters once with `unstack_scalars` instead of indexing them at every gate can accelerate JAX jit compilation.
 
+### Changed
+
+- Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
+
 ### Fixed
 
 - `xygate`, `yxgate`, `yzgate` and `zygate` in `tensorcircuit.applications.layers` (and their layers) now rotate by exp(-iθP/2) like the other two-qubit Pauli gates; they used the opposite angle.
