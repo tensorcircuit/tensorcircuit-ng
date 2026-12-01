@@ -7,9 +7,11 @@ Shortcuts for measurement patterns on circuit
 from typing import Any
 
 from ..circuit import Circuit
-from ..cons import backend, dtypestr
+from ..symbolcircuit import SymbolCircuit
+from ..cons import backend, dtypestr, rdtypestr
 from ..quantum import QuOperator
 from .. import gates as G
+from .diagonal import zpoly_diagonal, zpoly_masks
 
 Tensor = Any
 Graph = Any  # nx.graph
@@ -325,6 +327,39 @@ def spin_glass_measurements(c: Circuit, g: Graph, reuse: bool = True) -> Tensor:
     :return: The spin glass energy expectation value
     :rtype: Tensor
     """
+    if (
+        reuse
+        and isinstance(c, Circuit)
+        and not isinstance(c, SymbolCircuit)
+        and c._d == 2
+        and c._nqubits <= 30
+    ):
+        sites = {n: n if n >= 0 else c._nqubits + n for n in g.nodes}
+        supports, weights = [], []
+        for e1, e2 in g.edges:
+            supports.append([sites[e1], sites[e2]])
+            weights.append(
+                backend.cast(
+                    backend.real(backend.cast(g[e1][e2].get("weight", 1.0), dtypestr)),
+                    rdtypestr,
+                )
+            )
+        for n in g.nodes:
+            supports.append([sites[n]])
+            weights.append(
+                backend.cast(
+                    backend.real(backend.cast(g.nodes[n].get("weight", 0.0), dtypestr)),
+                    rdtypestr,
+                )
+            )
+        if not weights:
+            return backend.cast(backend.convert_to_tensor(0.0), rdtypestr)
+        masks = zpoly_masks(supports, n=c._nqubits, encoding="supports")
+        diag = zpoly_diagonal(masks, backend.stack(weights), c._nqubits)
+        nodes, _ = c._copy_state_tensor()
+        state = backend.reshape(nodes[0].tensor, [-1])
+        probs = backend.real(state * backend.conj(state))
+        return backend.real(backend.sum(diag * probs))
     loss = 0
     for e1, e2 in g.edges:
         w = backend.cast(g[e1][e2].get("weight", 1.0), dtypestr)

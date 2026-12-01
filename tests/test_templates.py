@@ -3,6 +3,7 @@
 import os
 import sys
 
+import networkx as nx
 import numpy as np
 import pytest
 from pytest_lazyfixture import lazy_fixture as lf
@@ -433,7 +434,6 @@ def test_qaoa_template(backend):
 
 
 def test_heisenberg_measurements_noncontiguous_graph():
-    import networkx as nx
 
     g = nx.Graph()
     g.add_nodes_from([0, 2, 4])
@@ -551,3 +551,28 @@ def test_QUBO_to_Ising(symmetric_matrix):
 
     with pytest.raises(ValueError):
         tc.templates.conversions.QUBO_to_Ising(matrix2)
+
+
+def test_spin_glass_negative_sites_and_state_reuse(npb):
+    graph = nx.Graph()
+    graph.add_edge(0, -1, weight=0.75)
+    graph.nodes[-1]["weight"] = 0.25
+    circuit = tc.Circuit(3)
+    circuit.x(2)
+    measure = tc.templates.measurements.spin_glass_measurements
+    reference = measure(circuit, graph, reuse=False)
+    np.testing.assert_allclose(measure(circuit, graph), reference)
+    circuit.x(2)
+    np.testing.assert_allclose(measure(circuit, graph), 1.0)
+
+
+@pytest.mark.parametrize("edge", [(2, 2), (2, -1)])
+def test_spin_glass_rejects_repeated_site(npb, edge):
+    graph = nx.Graph()
+    graph.add_edge(*edge)
+    circuit = tc.Circuit(3)
+    for reuse in (True, False):
+        with pytest.raises(ValueError):
+            tc.templates.measurements.spin_glass_measurements(
+                circuit, graph, reuse=reuse
+            )
