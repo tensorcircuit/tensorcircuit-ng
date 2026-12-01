@@ -445,7 +445,6 @@ class FGSSimulator:
             If `with_std` is True, a tuple containing the asymmetry and its standard deviation is returned.
         :rtype: Tensor
         """
-        r = []
         if status is None:
             status = backend.implicit_randu([batch, n], -np.pi, np.pi)
         status = backend.cast(status, dtypestr)
@@ -467,20 +466,24 @@ class FGSSimulator:
         for _ in range(n - 1):
             m = m @ (backend.eye(2 * subL) - gamma) / 2
         # m = np.linalg.matrix_power((np.eye(2 * subL) - gamma) / 2, n)
-        invm = backend.inv((1 + eps) * backend.eye(2 * subL) - gamma)
-        for i in range(batch):
-            alpha = status[i]
-            wprod = backend.eye(2 * subL)
-            for i in range(n):
-                wprod = (
-                    (((1 + eps) * backend.eye(2 * subL) - gamma) @ (wprod @ invm))
-                    @ ((backend.eye(2 * subL) + gamma) / 2)
-                    @ backend.diagflat(
-                        backend.exp(1.0j * (alpha[(i + 1) % n] - alpha[i]) * na)
-                    )
-                )
-            r.append(backend.sqrt(backend.det(m + wprod)))
-        r = backend.stack(r)
+        eye2l = backend.cast(backend.eye(2 * subL), dtypestr)
+        a_mat = (1 + eps) * eye2l - gamma
+        invm = backend.inv(a_mat)
+        half_plus = (eye2l + gamma) / 2
+        status = backend.reshape(status[:batch, :n], (batch, n))
+        rolled = backend.concat([status[:, 1:], status[:, :1]], axis=1)
+        delta = (rolled - status)[:, :, None] * na[None, None, :]
+        phases = backend.exp(1.0j * delta)
+        a_b = backend.tile(a_mat[None, :, :], [batch, 1, 1])
+        invm_b = backend.tile(invm[None, :, :], [batch, 1, 1])
+        hp_b = backend.tile(half_plus[None, :, :], [batch, 1, 1])
+        wprod = backend.tile(eye2l[None, :, :], [batch, 1, 1])
+        for j in range(n):
+            wprod = (
+                backend.matmul(backend.matmul(a_b, backend.matmul(wprod, invm_b)), hp_b)
+                * phases[:, j, None, :]
+            )
+        r = backend.sqrt(backend.det(m[None, :, :] + wprod))
         r_mean = backend.real(backend.mean(r))
         saq = 1 / (1 - n) * backend.log(r_mean)
         if not with_std:

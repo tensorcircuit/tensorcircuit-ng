@@ -542,3 +542,14 @@ def test_local_evolution_zero_curvature(backend, highp, pairing, direction):
     np.testing.assert_allclose(
         tc.backend.numpy(tc.backend.jit(second)(zero)), expected, atol=1e-10
     )
+
+
+def test_asymmetry_reuses_larger_status_table(npb, highp):
+    sim = tc.FGSSimulator(4, filled=[0])
+    sim.evol_sp(1, 2, 0.63)
+    angles = np.random.default_rng(114).uniform(-np.pi, np.pi, (12, 4))
+    kwargs = dict(n=2, batch=8, subsystem_to_keep=[1, 2], with_std=True)
+    reference = sim.renyi_entanglement_asymmetry(status=angles[:8, :2], **kwargs)
+    np.testing.assert_allclose(
+        sim.renyi_entanglement_asymmetry(status=angles[:8], **kwargs), reference
+    )
