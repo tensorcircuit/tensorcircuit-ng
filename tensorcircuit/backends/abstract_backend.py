@@ -2202,6 +2202,16 @@ class ExtendedBackend:
             "Backend '{}' has not implemented `is_sparse`.".format(self.name)
         )
 
+    def sparse_dense_trace(self: Any, sp: Tensor, dense: Tensor) -> Tensor:
+        """
+        Return the trace of the product of a sparse and a dense matrix.
+
+        :param sp: Sparse matrix with shape (m, n).
+        :param dense: Dense matrix with shape (n, m).
+        :return: Scalar trace, without conjugation of either matrix.
+        """
+        return self.trace(sp @ dense)
+
     def device(self: Any, a: Tensor) -> str:
         """
         get the universal device str for the tensor, in the format of tf

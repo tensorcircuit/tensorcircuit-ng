@@ -29,6 +29,7 @@ libjax: Any
 jnp: Any
 jsp: Any
 optax: Any
+sparse: Any
 
 
 class optax_optimizer:
@@ -823,7 +824,32 @@ class JaxBackend(jax_backend.JaxBackend, ExtendedBackend):  # type: ignore
         return sp_a.todense()
 
     def is_sparse(self, a: Tensor) -> bool:
-        return isinstance(a, sparse.JAXSparse)  # type: ignore
+        return isinstance(a, sparse.JAXSparse)
+
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        dense = jnp.asarray(dense)
+        if 0 in sp.shape:
+            return jnp.sum(jnp.zeros(0, dtype=jnp.result_type(sp.data, dense)))
+        if isinstance(sp, sparse.COO):
+            return jnp.sum(sp.data * dense[sp.col, sp.row])
+        if isinstance(sp, (sparse.CSR, sparse.CSC)):
+            major = jnp.repeat(
+                jnp.arange(sp.indptr.size - 1, dtype=sp.indices.dtype),
+                jnp.diff(sp.indptr),
+                total_repeat_length=sp.nse,
+            )
+            rows, cols = (
+                (major, sp.indices)
+                if isinstance(sp, sparse.CSR)
+                else (sp.indices, major)
+            )
+            return jnp.sum(sp.data * dense[cols, rows])
+        coo = sp.to_bcoo() if isinstance(sp, sparse.BCSR) else sp
+        coo = coo.update_layout(n_batch=0, n_dense=0)
+        rows, cols = coo.indices.T
+        entries = dense.at[cols, rows].get(mode="fill", fill_value=0)
+        valid = (rows < sp.shape[0]) & (cols < sp.shape[1])
+        return jnp.sum(jnp.where(valid, coo.data, 0) * entries)
 
     def device(self, a: Tensor) -> str:
         (dev,) = a.devices()

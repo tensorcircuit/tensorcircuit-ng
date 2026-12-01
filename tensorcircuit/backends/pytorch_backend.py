@@ -772,6 +772,13 @@ class PyTorchBackend(pytorch_backend.PyTorchBackend, ExtendedBackend):  # type: 
     def is_sparse(self, a: Tensor) -> bool:
         return isinstance(a, torchlib.Tensor) and (a.is_sparse or a.is_sparse_csr)
 
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        if sp.sparse_dim() != 2:
+            return self.trace(sp @ dense)
+        coo = sp.to_sparse_coo().coalesce()
+        rows, cols = coo.indices()
+        return torchlib.sum(coo.values() * dense[cols, rows])
+
     def tree_map(self, f: Callable[..., Any], *pytrees: Any) -> Any:
         # torch native tree_map not support multiple pytree args
         # return torchlib.utils._pytree.tree_map(f, *pytrees)
