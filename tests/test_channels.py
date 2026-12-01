@@ -635,3 +635,13 @@ def test_composedkraus_normalized_trajectories(backend, count, superposition):
     np.testing.assert_allclose(ensemble, reference, atol=1e-6)
     assert combined.is_unitary is (count == 2)
     assert not composedkraus(combined, tc.channels.resetchannel()).is_unitary
+
+
+def test_readout_probability_shape(npb):
+    readout = tc.Circuit(2).readouterror_bs
+    identity = [1.0, 1.0]
+    probs = np.array([[0.1, 0.2], [0.3, 0.4]])
+    np.testing.assert_allclose(readout([identity, identity], probs), probs.ravel())
+    np.testing.assert_allclose(readout([], np.array(1.0)), [1.0])
+    with pytest.raises(ValueError):
+        readout([identity], probs)

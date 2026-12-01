@@ -1726,28 +1726,23 @@ class BaseCircuit(AbstractCircuit):
             nqubit = int(readout_error.shape[0])  # type: ignore
         except AttributeError:
             nqubit = len(readout_error)  # type: ignore
-        readoutlist = []
+        mats = []
         for i in range(nqubit):
-            readoutlist.append(
-                [
-                    [readout_error[i][0], 1 - readout_error[i][1]],  # type: ignore
-                    [1 - readout_error[i][0], readout_error[i][1]],  # type: ignore
-                ]
-            )
-        readoutlist = backend.cast(
-            backend.convert_to_tensor(readoutlist), dtype=rdtypestr
-        )
-
-        ms = [Gate(readoutlist[i]) for i in range(nqubit)]
-        p = backend.cast(p, rdtypestr)
-        p = Gate(backend.reshape2(p))
+            p00 = backend.cast(backend.convert_to_tensor(readout_error[i][0]), dtype=rdtypestr)  # type: ignore
+            p11 = backend.cast(backend.convert_to_tensor(readout_error[i][1]), dtype=rdtypestr)  # type: ignore
+            row0 = backend.stack([p00, 1 - p11])
+            row1 = backend.stack([1 - p00, p11])
+            mats.append(backend.stack([row0, row1]))
+        size = 1 << nqubit
+        probs = backend.cast(p, dtype=rdtypestr)
+        if nqubit == 0:
+            return backend.reshape(probs, [1])
+        half = size // 2
+        state = backend.reshape(probs, [2, half])
         for i in range(nqubit):
-            ms[i][1] ^ p[i]
-        nodes = ms + [p]
-        r = contractor(nodes, output_edge_order=[m[0] for m in ms]).tensor
-        p = backend.reshape(r, [-1])
-
-        return backend.real(p)
+            state = backend.transpose(backend.matmul(mats[i], state), [1, 0])
+            state = backend.reshape(state, [2, half])
+        return backend.reshape(state, [-1])
 
     def replace_inputs(self, inputs: Tensor) -> None:
         """
