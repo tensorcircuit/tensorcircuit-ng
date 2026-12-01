@@ -336,3 +336,36 @@ def test_pytorch_shadow_subsystem(torchb):
     np.testing.assert_allclose(
         tc.backend.numpy(selected_states), tc.backend.numpy(states)[:, :, [2, 0]]
     )
+
+
+@pytest.mark.parametrize(
+    "dtype,nq,count",
+    [
+        ("int8", 2, 64),
+        ("float16", 2, 20000),
+        ("float64", 1, 2),
+        (np.dtype("complex128").newbyteorder("S"), 2, 2),
+    ],
+)
+def test_global_shadow_configured_dtype(npb, dtype, nq, count):
+    local = np.diag([2, -1]).astype(dtype)
+    if np.iscomplexobj(local):
+        local[0, 1] = 1j
+        local[1, 0] = -1j
+    snapshots = np.broadcast_to(local, (count, 1, nq, 2, 2))
+    result = global_shadow_state(snapshots)
+    assert result.dtype == tc.dtypestr
+    np.testing.assert_allclose(result, local if nq == 1 else np.kron(local, local))
+
+
+def test_global_shadow_dynamic_snapshot_count(tfb):
+    import tensorflow as tf
+
+    reconstruct = tf.function(
+        global_shadow_state,
+        input_signature=[tf.TensorSpec([None, 1, 2, 2, 2], tf.complex64)],
+    )
+    local = np.diag([2, -1]).astype("complex64")
+    for count in (2, 5):
+        snapshots = np.broadcast_to(local, (count, 1, 2, 2, 2))
+        np.testing.assert_allclose(reconstruct(snapshots), np.kron(local, local))
