@@ -156,20 +156,15 @@ def qng(
                 # tf and torch vjp return the conjugate Jacobian
                 jac = backend.conj(jac)
         jac = backend.transpose(jac)
+        jac_conj = backend.conj(jac)
+        fim = backend.matmul(jac, backend.transpose(jac_conj))
         if kernel == "qng":
-
-            def ij(i: Tensor, j: Tensor) -> Tensor:
-                return _vdot(i, j) - _vdot(i, psi) * _vdot(psi, j)
-
-        elif kernel == "dynamics":
-
-            def ij(i: Tensor, j: Tensor) -> Tensor:
-                return _vdot(i, j)
-
-        vij = backend.vmap(ij, vectorized_argnums=0)
-        vvij = backend.vmap(vij, vectorized_argnums=1)
-
-        fim = vvij(jac, jac)
+            ip = backend.tensordot(jac_conj, psi, 1)
+            fim = fim - backend.reshape(backend.conj(ip), [-1, 1]) * backend.reshape(
+                ip, [1, -1]
+            )
+        elif kernel != "dynamics":
+            raise ValueError("Unsupported kernel option")
         # TODO(@refraction-ray): investigate more on
         # suitable hyperparameters and methods for regularization?
         if isinstance(postprocess, str):
