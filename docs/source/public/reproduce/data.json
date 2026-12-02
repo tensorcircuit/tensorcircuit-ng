@@ -634,8 +634,8 @@
     "slug": "2018_neural_quantum_tomography",
     "title": "Neural-network quantum state tomography",
     "card_title": "Figure 1 · W-state tomography",
-    "summary": "At 20 qubits, 43,000 amplitude epochs give mean positive-W overlap 0.9926 at 20,000 shots. Final random-phase overlaps are 0.9891–0.9934.",
-    "description": "Figure 1 at 20 qubits with three seeds. A bond-two MPS supplies Z shots for 43,000 epochs of amplitude SGD. Mean positive-W overlap reaches 0.9912 at 1,000 shots and 0.9926 at 20,000 shots across six measured budgets. The middle panel shows the site-wise arithmetic mean of single-excitation probabilities at 50, 1,000 and 20,000 shots. The random-phase experiment uses 6,400 shots in each of 39 bases. With the same fitted amplitudes for each seed, direct XX/XY phase estimates reach absolute overlaps of 0.9895–0.9915. After 48 phase updates the overlaps are 0.9891–0.9934, compared with 0.997 in the paper.",
+    "summary": "At 20 qubits the adaptive positive-W fit reaches 0.9946 at 20,000 shots and the random-phase fit reaches mean overlap 0.9911.",
+    "description": "Figure 1 at 20 qubits with three seeds. A bond-two MPS generates the measurements. A training-based learning-rate schedule gives mean positive-W overlaps of 0.9948 at 1,000 Z shots and 0.9946 at 20,000. The middle panel averages single-excitation probabilities by site across seeds. The random-phase fit uses 6,400 training shots per basis. A separate 6,400-shot Z sample was used to choose 150,000 amplitude updates at learning rate 1.0. The right panel compares Z only, direct XX/XY phases and 48 phase updates at fixed amplitudes. Final overlaps range from 0.9872 to 0.9946 (mean 0.9911), compared with 0.997 in the paper.",
     "authors": [
       "Giacomo Torlai",
       "Guglielmo Mazzola",

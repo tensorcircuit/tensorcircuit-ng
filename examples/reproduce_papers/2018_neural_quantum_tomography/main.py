@@ -4,8 +4,9 @@ Link: https://arxiv.org/abs/1703.05334
 Description:
 Reproduce the 20-qubit W-state tomography experiments in Figure 1 using
 TensorCircuit-NG, JAX and Optax. Projective measurements come from a bond-two
-TensorCircuit MPS. Training uses Monte Carlo amplitude updates followed by a
-local natural gradient for the phase. Exact normalization is used for evaluation.
+TensorCircuit MPS. Positive-state CD-1 updates use an adaptive learning rate.
+Random-phase training uses fixed-rate CD-1 amplitude updates followed by a local
+natural gradient for the phase. Exact normalization is used for evaluation.
 """
 
 import argparse
@@ -27,15 +28,16 @@ from measurements import (
 )
 from rbm import (
     AMPLITUDE_BATCH,
-    AMPLITUDE_EPOCHS,
-    AMPLITUDE_RATE,
     FISHER_DIAGONAL,
     PHASE_RATE,
+    PHASE_STATE_AMPLITUDE_RATE,
+    PHASE_STATE_AMPLITUDE_STEPS,
     PHASE_STEPS,
-    batches_per_epoch,
+    POSITIVE_AMPLITUDE_SCHEDULE,
     fit_phase,
+    fit_positive_amplitude,
     log_weight,
-    make_amplitude_trainer,
+    make_amplitude_runner,
     phase_data,
 )
 import tensorcircuit as tc
@@ -45,6 +47,14 @@ SEEDS = (0, 1, 2)
 POPULATION_SHOTS = (50, 1000, 20000)
 SHOTS = (50, 1000, 5000, 10000, 15000, 20000)
 PHASE_SHOTS = 6400
+VALIDATION_Z_SHOTS = 6400
+
+
+def validation_z_counts(seed):
+    """Sample the uniform W-state Z distribution in an independent RNG stream."""
+    sequence = np.random.SeedSequence([0x57414C32, seed])
+    rng = np.random.Generator(np.random.PCG64(sequence))
+    return np.bincount(rng.integers(N, size=VALIDATION_Z_SHOTS), minlength=N)
 
 
 def singleton_probabilities(parameters):
@@ -77,7 +87,7 @@ def relative_phase(phase):
     return np.angle(np.exp(1j * (phase - phase[0])))
 
 
-def run_seed(seed, sampler, train_amplitude):
+def run_seed(seed, sampler, run_updates):
     """Simulate the registered shot budgets and fit both experiments."""
     K = tc.backend
     positive_rng, phase_rng, target_rng = [
@@ -100,37 +110,52 @@ def run_seed(seed, sampler, train_amplitude):
         phase_init_key, initial.shape, dtype=np.float32
     )
 
-    data_sets = [positive[:shots] for shots in SHOTS] + [phased[0]]
-    amplitudes = [
-        train_amplitude(
-            K.cast(K.convert_to_tensor(unpack_bits(data, N)), tc.rdtypestr),
+    positive_fits = [
+        fit_positive_amplitude(
+            run_updates,
+            K.cast(K.convert_to_tensor(unpack_bits(positive[:shots], N)), tc.rdtypestr),
             initial,
-            key,
+            fit_keys[shots],
         )
-        for data, key in zip(
-            data_sets, [fit_keys[s] for s in SHOTS] + [phase_amplitude_key]
-        )
+        for shots in SHOTS
     ]
+    phase_amplitude, _, _ = run_updates(
+        K.cast(K.convert_to_tensor(unpack_bits(phased[0], N)), tc.rdtypestr),
+        initial,
+        phase_amplitude_key,
+        np.float32(PHASE_STATE_AMPLITUDE_RATE),
+        np.int32(PHASE_STATE_AMPLITUDE_STEPS),
+        False,
+    )
+    amplitudes = [parameters for parameters, _, _ in positive_fits] + [phase_amplitude]
     terms, coefficients, counts, angles = phase_data(phased, N)
-    phase = fit_phase(amplitudes[-1], phase_init, terms, coefficients, counts, angles)
+    phase = fit_phase(phase_amplitude, phase_init, terms, coefficients, counts, angles)
     probabilities = np.stack([singleton_probabilities(p) for p in amplitudes])
     learned = relative_phase(
         0.5 * K.numpy(log_weight(phase, K.eye(N, dtype=tc.rdtypestr)))
     )
     target = relative_phase(target)
     phase_probability = probabilities[-1]
+    validation_counts = validation_z_counts(seed)
     record = {
         "seed": seed,
         "positive": [
             {
                 "shots": shots,
+                "amplitude_updates": updates,
+                "stop_reason": reason,
                 "overlap": overlap(p, 0),
                 "single_excitation_mass": float(p.sum()),
                 "populations": p.tolist(),
             }
-            for shots, p in zip(SHOTS, probabilities)
+            for shots, (_, updates, reason), p in zip(
+                SHOTS, positive_fits, probabilities[:-1]
+            )
         ],
         "complex": {
+            "validation_z_counts": validation_counts.tolist(),
+            "validation_z_nll": -float(validation_counts @ np.log(phase_probability))
+            / VALIDATION_Z_SHOTS,
             "overlap": overlap(phase_probability, learned - target),
             "z_only_overlap": overlap(phase_probability, -target),
             "direct_phase_overlap": overlap(
@@ -175,7 +200,7 @@ def plot_results(records, output):
     axes[0].set(
         xlabel="Z training shots (equally spaced budgets)",
         ylabel="Overlap",
-        title=f"Positive W · {AMPLITUDE_EPOCHS:,} amplitude epochs",
+        title="Positive W · adaptive amplitude learning rate",
     )
     detail = axes[0].inset_axes([0.45, 0.33, 0.50, 0.32])
     for overlaps, marker in zip(values, markers):
@@ -270,14 +295,11 @@ def save_results(records, samples, output):
             "positive_shots": SHOTS,
             "phase_shots_per_basis": PHASE_SHOTS,
             "phase_bases": 2 * N - 1,
-            "amplitude_epochs": AMPLITUDE_EPOCHS,
-            "positive_amplitude_steps": [
-                AMPLITUDE_EPOCHS * batches_per_epoch(shots) for shots in SHOTS
-            ],
-            "phase_state_amplitude_steps": AMPLITUDE_EPOCHS
-            * batches_per_epoch(PHASE_SHOTS),
+            "validation_z_shots": VALIDATION_Z_SHOTS,
+            "positive_amplitude_schedule": POSITIVE_AMPLITUDE_SCHEDULE,
+            "phase_state_amplitude_steps": PHASE_STATE_AMPLITUDE_STEPS,
+            "phase_state_amplitude_rate": PHASE_STATE_AMPLITUDE_RATE,
             "amplitude_batch": AMPLITUDE_BATCH,
-            "amplitude_rate": AMPLITUDE_RATE,
             "phase_steps": PHASE_STEPS,
             "phase_trust_radius": PHASE_RATE,
             "fisher_diagonal": FISHER_DIAGONAL,
@@ -304,10 +326,8 @@ def main():
     matplotlib.use("Agg")
     tc.set_backend("jax")
     sampler = make_sampler()
-    train_amplitude = make_amplitude_trainer()
-    records, samples = zip(
-        *(run_seed(seed, sampler, train_amplitude) for seed in SEEDS)
-    )
+    run_updates = make_amplitude_runner()
+    records, samples = zip(*(run_seed(seed, sampler, run_updates) for seed in SEEDS))
     save_results(records, samples, output)
 
 

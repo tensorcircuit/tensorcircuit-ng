@@ -1,5 +1,7 @@
 """Unrestricted binary RBMs trained on finite-shot measurement outcomes."""
 
+import math
+
 import jax
 from jax import random
 import numpy as np
@@ -8,9 +10,18 @@ import optax
 from measurements import unpack_bits
 import tensorcircuit as tc
 
-AMPLITUDE_EPOCHS = 43_000
 AMPLITUDE_BATCH = 128
-AMPLITUDE_RATE = 0.1
+POSITIVE_AMPLITUDE_SCHEDULE = {
+    "window_size": 2_000,
+    "metric": "recon",
+    "gate_ratio_of_first_window": 0.25,
+    "required_relative_improvement": 0.25,
+    "patience_windows": 2,
+    "learning_rates": [1.0, 0.3, 0.09],
+    "max_updates": 60_000,
+}
+PHASE_STATE_AMPLITUDE_STEPS = 150_000
+PHASE_STATE_AMPLITUDE_RATE = 1.0
 PHASE_STEPS = 48
 PHASE_RATE = 0.20
 FISHER_DIAGONAL = 0.01
@@ -30,15 +41,9 @@ def log_weight(parameters, visible):
     )
 
 
-def batches_per_epoch(shots):
-    """Draw one minibatch even when the shot budget is smaller than a batch."""
-    return max(1, shots // AMPLITUDE_BATCH)
-
-
-def make_amplitude_trainer():
-    """Compile CD-1 and Optax SGD on resampled Z minibatches."""
+def make_amplitude_runner():
+    """Compile CD-1 SGD on resampled Z minibatches, with optional BCE scoring."""
     K = tc.backend
-    optimizer = optax.sgd(AMPLITUDE_RATE)
 
     def mean_score(visible, bias, weights):
         hidden = K.sigmoid(visible @ weights.T + bias)
@@ -50,34 +55,74 @@ def make_amplitude_trainer():
             ]
         )
 
-    def step(data, carry):
-        parameters, state, rng = carry
-        n = data.shape[-1]
-        bias, hidden, weights = unpack(parameters, n)
-        rng, data_key, hidden_key, visible_key = random.split(rng, 4)
-        observed = data[random.randint(data_key, (AMPLITUDE_BATCH,), 0, data.shape[0])]
-        h = random.bernoulli(hidden_key, K.sigmoid(observed @ weights.T + hidden))
-        model = random.bernoulli(
-            visible_key, K.sigmoid(K.cast(h, tc.rdtypestr) @ weights + bias)
-        )
-        gradient = mean_score(
-            K.cast(model, tc.rdtypestr), hidden, weights
-        ) - mean_score(observed, hidden, weights)
-        updates, state = optimizer.update(gradient, state)
-        return optax.apply_updates(parameters, updates), state, rng
+    def run(data, initial, key, rate, steps, track_reconstruction):
+        optimizer = optax.sgd(rate)
 
-    def train(data, parameters, rng):
         def update(_, carry):
-            return step(data, carry)
+            parameters, state, rng, recon_sum = carry
+            bias, hidden, weights = unpack(parameters, data.shape[-1])
+            rng, data_key, hidden_key, visible_key = random.split(rng, 4)
+            observed = data[
+                random.randint(data_key, (AMPLITUDE_BATCH,), 0, data.shape[0])
+            ]
+            h = random.bernoulli(hidden_key, K.sigmoid(observed @ weights.T + hidden))
+            visible_probability = K.sigmoid(K.cast(h, tc.rdtypestr) @ weights + bias)
+            model = random.bernoulli(visible_key, visible_probability)
+            gradient = mean_score(
+                K.cast(model, tc.rdtypestr), hidden, weights
+            ) - mean_score(observed, hidden, weights)
+            updates, state = optimizer.update(gradient, state)
+            parameters = optax.apply_updates(parameters, updates)
+            if track_reconstruction:
+                recon_sum += K.mean(
+                    -(
+                        observed * K.log(visible_probability + 1e-7)
+                        + (1.0 - observed) * K.log(1.0 - visible_probability + 1e-7)
+                    )
+                )
+            return parameters, state, rng, recon_sum
 
-        def epoch(_, carry):
-            return jax.lax.fori_loop(0, batches_per_epoch(data.shape[0]), update, carry)
+        parameters, _, rng, recon_sum = jax.lax.fori_loop(
+            0, steps, update, (initial, optimizer.init(initial), key, np.float32(0.0))
+        )
+        return parameters, rng, recon_sum
 
-        return jax.lax.fori_loop(
-            0, AMPLITUDE_EPOCHS, epoch, (parameters, optimizer.init(parameters), rng)
-        )[0]
+    return K.jit(run, static_argnums=(5,))
 
-    return K.jit(train)
+
+def fit_positive_amplitude(run_updates, data, parameters, key):
+    """Lower the CD-1 rate after plateaus in training reconstruction BCE."""
+    schedule = POSITIVE_AMPLITUDE_SCHEDULE
+    window = schedule["window_size"]
+    rates = schedule["learning_rates"]
+    rate_level = updates = stale = 0
+    first_window = reference = None
+    while updates < schedule["max_updates"]:
+        size = min(window, schedule["max_updates"] - updates)
+        parameters, key, recon_sum = run_updates(
+            data, parameters, key, np.float32(rates[rate_level]), np.int32(size), True
+        )
+        updates += size
+        metric = float(recon_sum) / size
+        if not math.isfinite(metric):
+            raise FloatingPointError(
+                f"Non-finite CD-1 reconstruction at update {updates}."
+            )
+        if first_window is None:
+            first_window = metric
+        if reference is None:
+            if metric < schedule["gate_ratio_of_first_window"] * first_window:
+                reference = metric
+        elif metric < (1.0 - schedule["required_relative_improvement"]) * reference:
+            reference, stale = metric, 0
+        else:
+            stale += 1
+            if stale == schedule["patience_windows"]:
+                if rate_level == len(rates) - 1:
+                    return parameters, updates, "auto_stop"
+                rate_level += 1
+                reference, stale = metric, 0
+    return parameters, updates, "max_updates"
 
 
 def phase_data(streams, n):

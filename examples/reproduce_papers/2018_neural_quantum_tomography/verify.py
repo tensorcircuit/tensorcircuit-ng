@@ -1,6 +1,7 @@
 """Verify measurement encoding, small-system training math and saved Figure 1 results."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,34 @@ from scipy.special import logsumexp
 import measurements
 import rbm
 import tensorcircuit as tc
+
+# Little-endian uint32 digests from the three-budget archive at 6fad107b.
+# The later six-budget archives reuse both measurement streams for each seed.
+MEASUREMENT_DIGESTS = (
+    (
+        "5bfa626a3fbf2f52a8a5eb3db5bc652acc8064e551900493abd4fb9322fe5730",
+        "e3d3fa80a0272d566197c76d679983ec2bdb5b2f4b49da9340268efa5d65f360",
+    ),
+    (
+        "b431f7e5470eec0c6e957e34cd96c157e6c31ac03b8544364140a9f1932eaeee",
+        "94747359b36a54f643e11045ed416cfac079da94a9d7d2d64fff4857e971e77b",
+    ),
+    (
+        "f27b4b417d1beffabca6516a05f0774623941baf1a17cc1d9dede52e18ec7698",
+        "45107541e67c23b77212dd03a1fe0daf291f4600818896a2f1851f13eb621bf5",
+    ),
+)
+
+POSITIVE_SHOTS = [50, 1000, 5000, 10000, 15000, 20000]
+POSITIVE_SCHEDULE = {
+    "window_size": 2_000,
+    "metric": "recon",
+    "gate_ratio_of_first_window": 0.25,
+    "required_relative_improvement": 0.25,
+    "patience_windows": 2,
+    "learning_rates": [1.0, 0.3, 0.09],
+    "max_updates": 60_000,
+}
 
 
 def reference_log_weight(parameters, bits):
@@ -154,16 +183,38 @@ def verify_phase_math():
     }
 
 
+def verify_amplitude_schedule():
+    """Drive the plateau schedule with synthetic window means and no SGD."""
+    metrics = iter([1.0, 0.25, 0.24, 0.19, 0.17, 0.13, 0.14] + [0.14] * 4)
+    rates = []
+
+    def window(_, parameters, key, rate, size, track_reconstruction):
+        assert size == 2_000 and track_reconstruction
+        assert parameters == key == len(rates)
+        rates.append(rate)
+        return parameters + 1, key + 1, next(metrics) * size
+
+    endpoint, updates, reason = rbm.fit_positive_amplitude(window, None, 0, 0)
+    assert (endpoint, updates, reason) == (11, 22_000, "auto_stop")
+    np.testing.assert_array_equal(
+        rates, np.array([1.0] * 7 + [0.3, 0.3, 0.09, 0.09], dtype=np.float32)
+    )
+
+    def plateau(_, parameters, key, rate, size, track_reconstruction):
+        assert rate == 1.0 and size == 2_000 and track_reconstruction
+        return parameters + 1, key, float(size)
+
+    assert rbm.fit_positive_amplitude(plateau, None, 0, 0) == (
+        30,
+        60_000,
+        "max_updates",
+    )
+
+
 def preflight():
-    """Run sampling and gradient checks before starting the expensive fits."""
+    """Run sampling, gradient and learning-rate schedule checks."""
     tc.set_backend("jax")
-    assert [rbm.batches_per_epoch(s) for s in (50, 128, 255, 256, 6400)] == [
-        1,
-        1,
-        1,
-        2,
-        50,
-    ]
+    verify_amplitude_schedule()
     result = verify_sampler()
     result.update(verify_phase_math())
     print(json.dumps(result, indent=2))
@@ -214,24 +265,46 @@ def phase_training_nll(seed, streams, powers, direct, amplitude, phase, log_part
     return loss / streams.size
 
 
-def verify_saved(output):
-    """Recompute the published probabilities, overlaps and phase errors from the archive."""
-    metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
-    protocol = metrics["protocol"]
-    n = protocol["qubits"]
-    assert n == 20
-    assert protocol["seeds"] == [0, 1, 2]
-    assert protocol["positive_shots"] in (
-        [50, 1000, 20000],
-        [50, 1000, 5000, 10000, 15000, 20000],
-    )
-    positive_count = len(protocol["positive_shots"])
-    assert protocol["phase_bases"] == 39 and protocol["phase_shots_per_basis"] == 6400
-    if "amplitude_epochs" in protocol:
+def verify_protocol(protocol, records):
+    """Check the registered budgets and per-seed adaptive stopping metadata."""
+    expected = {
+        "qubits": 20,
+        "seeds": [0, 1, 2],
+        "phase_bases": 39,
+        "phase_shots_per_basis": 6400,
+        "amplitude_batch": 128,
+        "phase_steps": 48,
+        "phase_trust_radius": 0.20,
+        "fisher_diagonal": 0.01,
+    }
+    for name, value in expected.items():
+        assert protocol.get(name) == value, f"Unexpected protocol value for {name}"
+    shots = protocol["positive_shots"]
+    adaptive = "positive_amplitude_schedule" in protocol
+    assert shots in ([50, 1000, 20000], POSITIVE_SHOTS)
+    if adaptive:
+        assert shots == POSITIVE_SHOTS
         assert (
-            protocol["amplitude_epochs"] == 43_000
-            and protocol["amplitude_batch"] == 128
-        )
+            protocol["positive_amplitude_schedule"] == POSITIVE_SCHEDULE
+        ), "Unexpected positive amplitude schedule"
+        assert (
+            protocol["phase_state_amplitude_steps"] == 150_000
+        ), "Unexpected random-phase amplitude update budget"
+        assert (
+            protocol["phase_state_amplitude_rate"] == 1.0
+        ), "Unexpected random-phase amplitude learning rate"
+        assert protocol["validation_z_shots"] == 6400, "Unexpected Z validation budget"
+        assert {
+            "amplitude_rate",
+            "amplitude_epochs",
+            "amplitude_steps",
+            "positive_amplitude_steps",
+        }.isdisjoint(protocol)
+    elif "amplitude_epochs" in protocol:
+        assert shots == POSITIVE_SHOTS and protocol["amplitude_epochs"] == 43_000
+        assert protocol["amplitude_rate"] == 0.1
+        assert "amplitude_steps" not in protocol
+        assert "phase_state_amplitude_rate" not in protocol
         assert protocol["positive_amplitude_steps"] == [
             43_000,
             301_000,
@@ -242,7 +315,48 @@ def verify_saved(output):
         ]
         assert protocol["phase_state_amplitude_steps"] == 2_150_000
     else:
-        assert protocol["amplitude_steps"] > 0
+        assert protocol["amplitude_steps"] == 200_000
+        assert protocol["amplitude_rate"] == 0.1
+        assert "positive_amplitude_steps" not in protocol
+        assert "phase_state_amplitude_steps" not in protocol
+        assert "phase_state_amplitude_rate" not in protocol
+    assert [record["seed"] for record in records] == protocol["seeds"]
+    window = POSITIVE_SCHEDULE["window_size"]
+    cap = POSITIVE_SCHEDULE["max_updates"]
+    # One window sets the reference and one opens the gate. Each rate
+    # then needs at least one full patience period before stopping.
+    earliest_stop = window * (
+        2
+        + POSITIVE_SCHEDULE["patience_windows"]
+        * len(POSITIVE_SCHEDULE["learning_rates"])
+    )
+    for record in records:
+        assert [row["shots"] for row in record["positive"]] == shots
+        if not adaptive:
+            continue
+        for row in record["positive"]:
+            updates = row["amplitude_updates"]
+            stop = row["stop_reason"]
+            context = f"seed {record['seed']}, {row['shots']} shots"
+            assert (
+                type(updates) is int and updates % window == 0
+            ), f"Unexpected amplitude update count for {context}"
+            assert (stop == "auto_stop" and earliest_stop <= updates <= cap) or (
+                stop == "max_updates" and updates == cap
+            ), f"Unexpected stop metadata for {context}"
+
+
+def verify_saved(output):
+    """Recompute probabilities, overlaps, relative phases and likelihoods."""
+    if not __debug__:
+        raise RuntimeError(
+            "Archive verification requires Python assertions. Run without -O."
+        )
+    metrics = json.loads((output / "metrics.json").read_text(encoding="utf-8"))
+    protocol, records = metrics["protocol"], metrics["records"]
+    verify_protocol(protocol, records)
+    n = protocol["qubits"]
+    positive_count = len(protocol["positive_shots"])
     count = len(protocol["seeds"])
     size = n * (n + 2)
     powers = 1 << np.arange(n - 1, -1, -1)
@@ -257,8 +371,13 @@ def verify_saved(output):
         size,
     )
     assert np.isfinite(amplitude).all() and np.isfinite(phase).all()
-    assert np.array_equal(np.unique(positive), np.sort(powers))
-    assert np.array_equal(np.unique(phased[:, 0]), np.sort(powers))
+    for seed, (positive_digest, phased_digest) in enumerate(MEASUREMENT_DIGESTS):
+        for name, shots, digest in (
+            ("positive_z", positive[seed], positive_digest),
+            ("phased_bases", phased[seed], phased_digest),
+        ):
+            actual = sha256(shots.astype("<u4", copy=False).tobytes()).hexdigest()
+            assert actual == digest, f"Unexpected {name} stream for seed {seed}"
     for site in range(n - 1):
         mask = ((1 << n) - 1) ^ (int(powers[site]) | int(powers[site + 1]))
         outcomes = phased[:, 1 + 2 * site : 3 + 2 * site]
@@ -277,17 +396,13 @@ def verify_saved(output):
     def compare(actual, expected):
         np.testing.assert_allclose(actual, expected, atol=5e-6, rtol=1e-5)
 
-    records = metrics["records"]
-    assert [record["seed"] for record in records] == protocol["seeds"]
     for run, record in enumerate(records):
-        assert [row["shots"] for row in record["positive"]] == protocol[
-            "positive_shots"
-        ]
         for fit, row in enumerate([*record["positive"], record["complex"]]):
-            probability = np.exp(
+            log_probability = (
                 reference_log_weight(amplitude[run, fit], singleton)
                 - partitions[run, fit]
             )
+            probability = np.exp(log_probability)
             compare(row["populations"], probability)
             compare(row["single_excitation_mass"], probability.sum())
             coefficients = np.sqrt(probability / n)
@@ -295,6 +410,22 @@ def verify_saved(output):
                 compare(row["overlap"], coefficients.sum())
                 continue
             seed = record["seed"]
+            if "positive_amplitude_schedule" in protocol:
+                validation_shots = protocol["validation_z_shots"]
+                rng = np.random.Generator(
+                    np.random.PCG64(np.random.SeedSequence([0x57414C32, seed]))
+                )
+                counts = np.bincount(
+                    rng.integers(n, size=validation_shots), minlength=n
+                )
+                np.testing.assert_array_equal(
+                    row["validation_z_counts"],
+                    counts,
+                    err_msg=f"Unexpected held-out Z counts for seed {seed}",
+                )
+                nll = -(counts @ log_probability) / validation_shots
+                compare(row["validation_z_nll"], nll)
+                print(f"Seed {seed}: held-out Z NLL {nll:.6f} nats per shot")
             target_rng = np.random.default_rng(np.random.SeedSequence(seed).spawn(3)[2])
             target = target_rng.uniform(-np.pi, np.pi, n)
             target = np.angle(np.exp(1j * (target - target[0])))
@@ -306,10 +437,11 @@ def verify_saved(output):
             compare(row["phase_rms_radians"], np.sqrt(np.mean(error**2)))
             compare(row["overlap"], abs(coefficients @ np.exp(1j * error)))
             direct = direct_phases(phased[run, 1:], powers)
-            compare(
-                row["direct_phase_overlap"],
-                abs(coefficients @ np.exp(1j * (direct - target))),
-            )
+            if positive_count == 6 or "direct_phase_overlap" in row:
+                compare(
+                    row["direct_phase_overlap"],
+                    abs(coefficients @ np.exp(1j * (direct - target))),
+                )
             compare(row["z_only_overlap"], abs(coefficients @ np.exp(-1j * target)))
             before, after = phase_training_nll(
                 seed,
@@ -319,6 +451,10 @@ def verify_saved(output):
                 amplitude[run, fit],
                 phase[run],
                 partitions[run, fit],
+            )
+            assert np.isfinite([before, after]).all() and after < before, (
+                f"Seed {seed}: expected finite and decreasing XX/XY training NLL, "
+                f"got {before} -> {after}"
             )
             print(
                 f"Seed {seed}: XX/XY training NLL {before:.6f} -> {after:.6f} nats per shot"

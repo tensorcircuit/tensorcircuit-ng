@@ -18,56 +18,59 @@ python "$example/main.py" --output rerun
 python "$example/verify.py" --output rerun
 ```
 
-On PowerShell, set the same environment variables with `$env:NAME = 'value'` and set `$example = 'examples/reproduce_papers/2018_neural_quantum_tomography'`. Omit `--output` to use this example's `outputs/` directory. Run `python "$example/verify.py"` to check the supplied archive. The preflight checks all 20 encoded singleton outcomes through the sampler and NPZ round trip, 20,000 additional Z draws, small-system XX/XY probabilities and signs, and a phase gradient and natural-gradient update against dense NumPy references.
+On PowerShell, set the same environment variables with `$env:NAME = 'value'` and set `$example = 'examples/reproduce_papers/2018_neural_quantum_tomography'`. Omit `--output` to use this example's `outputs/` directory. Run `python "$example/verify.py"` to check the supplied archive. The verifier checks the registered protocol and a SHA-256 digest of the positive and random-phase measurement streams for each seed before recomputing the reported metrics. Exact stream identity refers to the registered seeds and sampler. The preflight exercises the positive schedule's gate, rate changes and stopping conditions. It also checks all 20 encoded singleton outcomes through the sampler and NPZ round trip, 20,000 additional Z draws, small-system XX/XY probabilities and signs, and a phase gradient and natural-gradient update against dense NumPy references.
 
 ## Measurement and training
 
 - The positive experiment uses nested prefixes of the same Z measurement stream for each seed. We use the paper's 50, 1,000, and 20,000-shot population budgets and add 5,000, 10,000, and 15,000 shots to resolve the overlap trend. Each fit starts from the same per-seed initial parameters with its own training random key. For the phase-augmented state, the 39 settings are Z followed by XX and XY on each of the 19 neighboring pairs. Each setting has 6,400 shots (249,600 total per seed). Target angles are sampled uniformly on $[-\pi,\pi)$. The targets generate the measurements and enter the final evaluation. The fit uses the saved shot streams.
 - A bond-two MPS generates each measurement with TensorCircuit's single-shot sampler. JIT and vmap share the dynamic MPS tensors across fixed-size shot blocks. TensorCircuit's H and S-dagger gates implement the basis changes. Saved outcomes are uint32, with site one at the most significant used bit.
-- Each RBM has 20 visible and 20 hidden units and models the full bit space. Amplitude training starts with zero biases and normal weights of standard deviation 0.1. Each SGD update uses learning rate 0.1 and 128 Z observations drawn with replacement. Each chain starts at an observed bit string and takes one block Gibbs step (CD-1).
-- Both experiments use 43,000 amplitude-training epochs. Following the [author’s training loop](https://github.com/GTorlai/nnqsr/blob/3c658b06a8b5cee7b62aa53fdcd80e69df201f08/qucumber/quantum_reconstruction.hpp), the number of minibatches per epoch is the integer part of the number of Z shots divided by the batch size. For 50 shots we use one minibatch per epoch so that the model can train. We chose 43,000 locally after testing 100,000 to 500,000 updates at 1,000 shots across three seeds. This gives 301,000 updates at 1,000 shots and 2,150,000 updates on the 6,400 Z shots of each random-phase experiment.
+- Each RBM has 20 visible and 20 hidden units and models the full bit space. The amplitude parameters start with zero biases and normal weights of standard deviation 0.1. Each Optax SGD update draws 128 Z observations with replacement. Starting each chain at an observed bit string, we take one block Gibbs step (CD-1).
+- The positive-W fit uses the same training-based learning-rate rule at all six shot budgets. It starts at 1.0 and averages the CD-1 reconstruction cross-entropy over windows of 2,000 updates. The first window below 25% of the initial window mean opens the gate and sets the reference. A decrease of more than 25% from the current reference sets a new reference and resets the patience counter. After two consecutive windows without such a decrease the fit switches to 0.3, then to 0.09, resetting the reference and patience at each switch. The next plateau at 0.09 ends training. Each fit also has a 60,000-update cap. All stopping decisions use training minibatches.
+- The random-phase amplitude fit uses a constant learning rate of 1.0 and 150,000 updates. We chose this budget in a separate comparison using 6,400 additional independent Z shots per seed. In this W state the exact Z measurement is uniform over the 20 single-excitation outcomes. To replicate the validation draw we use `Generator(PCG64(SeedSequence([0x57414C32, seed])))` and draw 6,400 integers from 0 through 19 in site order. The default run evaluates the fixed budget and saves the validation counts and mean negative log-likelihood (NLL, in nats per shot). These extra samples are used only for scoring.
 - The phase RBM starts with normal hidden biases and weights of standard deviation 0.1. Its visible biases encode a direct estimate that uses the W state's single-excitation structure. Conditioning on zero outcomes at every site outside the measured pair leaves the excitation on one of those two sites. For this equal-amplitude target, the conditional XX and XY parities estimate the cosine and sine of the adjacent phase difference. Taking the angle and summing the differences along the chain gives phases relative to site one. These same shots are used for training. With the amplitude frozen, each observed outcome has four local computational-basis configurations. Duplicate outcomes are grouped per setting and weighted by their shot counts in the gradient and uncentered empirical Fisher. Each phase step uses all 38 rotated settings. The phase fit takes 48 JAX natural-gradient steps with diagonal damping 0.01 and a Fisher trust radius of 0.20. The fixed schedule reports the final iterate for every seed.
-- The Z-only control uses the same learned amplitudes and sets every phase to zero. The fits and initialization use only the stated training budgets. Blocked $2^{20}$-state normalization runs after training, for evaluation. The overlap is $O=\lvert\langle\Psi_W\mid\psi\rangle\rvert$, in the paper's convention. In the middle panel, each curve is one of the paper's three shot budgets. At each site we take the arithmetic mean, over seeds 0, 1, and 2, of the fitted probability that only that site is excited. Summing over sites gives the mean probability of exactly one excitation, which can be below one.
+- The Z-only control uses the same learned amplitudes and sets every phase to zero. The fits use the stated training budgets. Both targets enter final overlap evaluation. Blocked $2^{20}$-state normalization runs after training, for evaluation. The overlap is $O=\lvert\langle\Psi_W\mid\psi\rangle\rvert$, in the paper's convention. In the middle panel, each curve is one of the paper's three shot budgets. At each site we take the arithmetic mean, over seeds 0, 1, and 2, of the fitted probability that only that site is excited. Summing over sites gives the mean probability of exactly one excitation, which can be below one.
+
+## Selecting the random-phase amplitude budget
+
+We scored the same saved checkpoints on the training and validation Z samples. The original candidate budgets, in thousands of updates, were 0, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, 1,000, 1,500 and 2,150. For each scoring set we first found the checkpoint with the lowest three-seed mean NLL. For every candidate we then computed its paired NLL differences from that checkpoint across seeds and chose the earliest candidate whose mean difference was at most one standard error of those differences.
+
+| Constant learning rate | Updates selected by training NLL | Updates selected by held-out NLL |
+| ---: | ---: | ---: |
+| 0.1 | 500,000 | 1,000,000 |
+| 1.0 | 50,000 | 150,000 |
+
+With the held-out data and rule fixed, raising the learning rate reduced the selected budget by 85%. The 150,000-update fit also had the lowest mean held-out NLL on a finer grid of 22 checkpoints, where 35,000 updates was the earliest point within the paired threshold. Selection used the recorded trajectories retrospectively. A default run trains directly to 150,000 updates.
 
 ## CPU results
 
-Positive W state, absolute overlap at the fixed 43,000-epoch endpoint. The last column gives the earlier fixed-update baseline for the same shots, initialization, and training random keys.
+The positive-W panel shows the absolute overlap of each fit. The update counts are listed in seed order (0, 1, 2). All 18 fits met the training stopping criterion.
 
-| Z shots | SGD updates | Seed 0 | Seed 1 | Seed 2 | Arithmetic mean | Previous mean at 200,000 updates |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 | 43,000 | 0.70765 | 0.69580 | 0.74064 | 0.71470 | 0.89758 |
-| 1,000 | 301,000 | 0.98988 | 0.99176 | 0.99196 | 0.99120 | 0.98886 |
-| 5,000 | 1,677,000 | 0.99489 | 0.99007 | 0.99571 | 0.99356 | 0.98671 |
-| 10,000 | 3,354,000 | 0.99391 | 0.98986 | 0.98633 | 0.99004 | 0.98586 |
-| 15,000 | 5,031,000 | 0.98748 | 0.98731 | 0.99300 | 0.98927 | 0.98415 |
-| 20,000 | 6,708,000 | 0.99135 | 0.99081 | 0.99557 | 0.99257 | 0.98740 |
+| Z shots | Updates by seed | Seed 0 | Seed 1 | Seed 2 | Mean overlap |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 50 | 34k, 30k, 38k | 0.92373 | 0.92245 | 0.85191 | 0.89936 |
+| 1,000 | 38k, 36k, 34k | 0.99429 | 0.99550 | 0.99467 | 0.99482 |
+| 5,000 | 36k, 32k, 38k | 0.99254 | 0.99430 | 0.99161 | 0.99281 |
+| 10,000 | 36k, 36k, 36k | 0.99429 | 0.99423 | 0.99309 | 0.99387 |
+| 15,000 | 36k, 36k, 40k | 0.99411 | 0.99392 | 0.99458 | 0.99420 |
+| 20,000 | 36k, 32k, 38k | 0.99515 | 0.99414 | 0.99454 | 0.99461 |
 
-At every budget from 1,000 to 20,000 shots, each seed improves over its own fixed-update baseline. At 50 shots the new schedule uses only 43,000 updates and all three overlaps fall. Across shot budgets the new mean peaks at 5,000, falls through 15,000 and rises again at 20,000. In the left panel each colored line connects one seed’s results. Light-gray diamonds show the arithmetic mean. The main panel and its 1,000–20,000-shot inset space the measured budgets equally.
+The gray curve is the three-seed arithmetic mean. The high-shot means range from 0.99281 to 0.99482 across 1,000–20,000 shots. For comparison, constant-rate SGD at 1.0 for 30,000 updates gave mean overlaps of 0.89628, 0.99108 and 0.99122 at 50, 1,000 and 20,000 shots. With the constant-rate controls run to each adaptive fit's actual stop, the adaptive fit improved all nine paired overlaps.
 
-Random-phase W state, absolute overlap at fixed fitted amplitudes.
+The random-phase panel holds the fitted amplitudes fixed within each seed. The Z validation NLL is measured after amplitude training, and the last three columns give complete-state overlaps.
 
-| Seed | Z only | Direct XX/XY | After 48 phase steps |
-| --- | ---: | ---: | ---: |
-| 0 | 0.1600 | 0.9906 | 0.9934 |
-| 1 | 0.1399 | 0.9915 | 0.9904 |
-| 2 | 0.2759 | 0.9895 | 0.9891 |
+| Seed | Held-out Z NLL | Z only | Direct XX/XY | After 48 phase updates |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 3.023151 | 0.135989 | 0.989521 | 0.991479 |
+| 1 | 3.011275 | 0.159858 | 0.994842 | 0.994635 |
+| 2 | 3.029632 | 0.280309 | 0.986627 | 0.987183 |
 
-With the same fitted amplitudes in each row, the 48 phase updates raise overlap for seed 0 and slightly lower it for seeds 1 and 2. Final overlaps range from 0.9891 to 0.9934. The paper reports 0.997. The independent verifier evaluates normalized training negative log-likelihood on the 38 rotated bases, in nats per shot. It falls from 4.304098 to 4.304070, from 4.312766 to 4.312737, and from 4.309456 to 4.309433 for seeds 0, 1, and 2. With amplitudes frozen, a phase adjustment can improve the fit to measured counts while lowering overlap with the exact state.
+After 48 phase updates, mean overlap is 0.99110, compared with the paper's reported 0.997. The rotated-basis training NLL decreases for all three seeds. Overlap increases for seeds 0 and 2 and decreases slightly for seed 1. Relative to the previous 2,150,000-update default, the 150,000-update amplitude fit uses 93% fewer updates and gives a similar mean complete-state overlap (previously 0.99096).
 
-A separate phase-only diagnostic continued from the saved 48-step models using the same amplitudes and XX/XY shots. At 1,024 steps the absolute overlaps were 0.99305, 0.99027, and 0.98920 for seeds 0, 1, and 2. Their arithmetic mean was 0.99096 at 48 steps, 0.99100 at 96, 0.99095 at 384, and 0.99084 at 1,024. Training negative log-likelihood decreased for each seed at every measured checkpoint (0, 12, 24, 48, 96, 192, 384, 512, 768, and 1,024 steps). The main figure reports the original 48-step endpoint.
-
-The released fits were produced in two stages on an Intel Core i7-13700HX CPU.
-
-| Measured stage | Elapsed wall time | Peak working set |
-| --- | ---: | ---: |
-| Train 18 positive-W fits with up to two workers, from protocol registration to the last checkpoint, including checkpoint evaluations | 78.3 min | 425.8 MiB (largest individual worker) |
-| Check regenerated measurements, reuse those 18 fits, train the three random-phase models, and write figures and data, from process launch to exit | 943.8 s | 632.9 MiB (single process) |
-
-The measured stages total about 94.0 minutes. The combined peak memory of the parallel workers was not recorded. A fresh serial run of `main.py` trains all 21 amplitude models. Its end-to-end time and peak working set have not been measured for this schedule. The gallery’s 4 GB figure is a suggested memory budget. The measured environment used Python 3.11.16, JAX 0.7.0, Optax 0.2.8, NumPy 2.2.6, SciPy 1.17.1, and Matplotlib 3.11.0.
+A fresh serial run on an Intel Core i7-13700HX CPU under Windows took **177.4 s** from Python process launch to exit and reached a **782.8 MiB** peak working set. The measurement includes sampling, 18 positive and three random-phase amplitude fits, three 48-step phase fits, final scoring and writing both figures and data files. The process peak working set was read every 50 ms. The JAX persistent compilation cache was disabled. The separate checkpoint-selection experiments and verification commands are separate from this measurement. The gallery lists 4 GB as a suggested memory budget. The measured environment used Python 3.11.16, JAX 0.7.0, Optax 0.2.8, NumPy 2.2.6, SciPy 1.17.1 and Matplotlib 3.11.0.
 
 ## Outputs
 
 - [Overview](outputs/result.png) shows positive-state overlap for each seed and their arithmetic mean at six measured shot budgets (left), single-excitation probabilities at the three original budgets, with an arithmetic mean over the three seeds at each site (middle), and the three paired phase overlaps for each seed (right).
 - [Relative phases](outputs/phases.png) shows target and learned phases relative to site one for every seed.
-- [Metrics](outputs/metrics.json) contains the training epochs and update counts, plus each seed's overlaps, single-excitation mass, populations, and relative-phase errors.
+- [Metrics](outputs/metrics.json) contains the learning-rate schedules, realized per-fit update counts and stop reasons, the random-phase validation Z counts and NLL, and each seed's overlaps, single-excitation mass, populations, and relative-phase errors.
 - [Archive](outputs/raw_data.npz) stores all measurement outcomes and final RBM parameters. Its leading axis is ordered by seed (0, 1, 2). `amplitude_parameters` stores the six positive budgets in ascending shot order followed by the shared random-phase/Z-only amplitude fit. The parameter order is visible biases, hidden biases, then the row-major hidden-by-visible weights.
