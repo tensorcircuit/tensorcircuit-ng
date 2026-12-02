@@ -2237,9 +2237,17 @@ def heisenberg_hamiltonian(
     sparse: bool = True,
     numpy: bool = False,
 ) -> Tensor:
-    """
+    r"""
     Generate Heisenberg Hamiltonian with possible external fields.
     Works with any backend; set ``numpy=True`` to obtain a ``numpy``/``scipy`` matrix.
+
+    .. math::
+
+        H = \sum_{e\in g} w_e (h_{xx} X_{e1}X_{e2} + h_{yy} Y_{e1}Y_{e2} + h_{zz} Z_{e1}Z_{e2})
+         + \sum_{v\in g} (h_x X_v + h_y Y_v + h_z Z_v)
+
+    where :math:`w_e` is the ``"weight"`` attribute of edge :math:`e`, defaulting to 1,
+    as in :func:`tensorcircuit.templates.measurements.heisenberg_measurements`.
 
     :Example:
 
@@ -2276,24 +2284,25 @@ def heisenberg_hamiltonian(
     ls = []
     weight = []
     for e in g.edges:
+        w = g[e[0]][e[1]].get("weight", 1.0)
         if hzz != 0:
             r = [0] * n
             r[e[0]] = 3
             r[e[1]] = 3
             ls.append(r)
-            weight.append(hzz)
+            weight.append(w * hzz)
         if hxx != 0:
             r = [0] * n
             r[e[0]] = 1
             r[e[1]] = 1
             ls.append(r)
-            weight.append(hxx)
+            weight.append(w * hxx)
         if hyy != 0:
             r = [0] * n
             r[e[0]] = 2
             r[e[1]] = 2
             ls.append(r)
-            weight.append(hyy)
+            weight.append(w * hyy)
     for node in g.nodes:
         if hz != 0:
             r = [0] * n
