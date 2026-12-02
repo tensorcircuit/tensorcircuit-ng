@@ -12,6 +12,7 @@ When tasked with reproducing an arXiv paper using TensorCircuit-NG, you act as a
 - **Result Alignment Goal**: The final goal is to ensure the reproduced results (even if scaled down) qualitatively and quantitatively align with the trends and values in the manuscript.
 
 ### 2. Standardized Workspace Initialization
+- **Scope Check**: This skill produces a small, self-contained reproduction: `main.py` of roughly under 300 lines that produces the target figure. If the paper needs substantially more than that, a component layer, or several modules to stay honest, it does not belong in `examples/reproduce_papers/`. Say so and point the user to [TenCirLab](https://github.com/tensorcircuit/TenCirLab), the downstream experimental layer for paper reproductions on top of TensorCircuit-NG, where the paper-specific code stays thin on a reusable component layer; do not paste a long script into this repository instead.
 - **Create Directories**: Strictly follow the repository's folder structure convention. Create a new directory named `examples/reproduce_papers/<YYYY>_<keywords>/` (e.g., `examples/reproduce_papers/2022_dmrg_circuit/`).
 - **Create Output Folder**: Inside the new directory, create an `outputs/` subfolder for all generated data and figures.
 - **Generate `meta.yaml`**: Create a `meta.yaml` file in the main folder using this exact template, filling in the extracted paper details:

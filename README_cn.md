@@ -154,7 +154,7 @@ pip install tensorcircuit-nightly
 
 [可执行科研 Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html) 是 TensorCircuit-NG 智能体科研技术栈中的“文献到科研产物”层。每篇论文都被整理为包含实现代码、目标图表、后端、规模化策略和验证上下文的可运行、带元数据、可检查的科研资产。
 
-**[浏览可执行科研 Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html)**，或查看 [examples/reproduce_papers](https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers) 中的源代码。更完整的智能体科研工作流请参阅[智能体量子科研文档](https://tensorcircuit-ng.readthedocs.io/en/latest/agentic.html)。
+**[浏览可执行科研 Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html)**，或查看 [examples/reproduce_papers](https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers) 中的源代码。这里的复现是一段约 300 行以内的自包含脚本；更重的复现、或需要沉淀可复用组件的，属于下游的 [TenCirLab](https://github.com/tensorcircuit/TenCirLab)。更完整的智能体科研工作流请参阅[智能体量子科研文档](https://tensorcircuit-ng.readthedocs.io/en/latest/agentic.html)。
 
 ## 贡献
 

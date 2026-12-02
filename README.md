@@ -398,7 +398,7 @@ TensorCircuit-NG is open source, released under the Apache License, Version 2.0.
 
 The [Executable Research Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html) is the literature-to-artifact layer of TensorCircuit-NG's agentic research stack. Each paper is packaged as a runnable, metadata-rich, and inspectable research artifact with its implementation, target figure, backend, scaling strategy, and validation context.
 
-Adding one paper is the most approachable way to make a first contribution: pick a paper, follow the conventions in [examples/reproduce_papers](https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers), and open a pull request.
+Adding one paper is the most approachable way to make a first contribution: pick a paper, follow the conventions in [examples/reproduce_papers](https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers), and open a pull request. An entry here is one short script, roughly under 300 lines; a reproduction that needs more, or that should grow a reusable component layer, belongs in [TenCirLab](https://github.com/tensorcircuit/TenCirLab), the downstream layer for paper reproductions.
 
 ## Research and Applications
 
