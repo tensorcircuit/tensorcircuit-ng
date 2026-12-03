@@ -919,6 +919,11 @@ class TensorFlowBackend(tensorflow_backend.TensorFlowBackend, ExtendedBackend): 
     def is_sparse(self, a: Tensor) -> bool:
         return isinstance(a, tf.SparseTensor)
 
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        entries = tf.gather_nd(dense, tf.reverse(sp.indices, axis=[1]))
+        values, entries = _promote_tf(sp.values, entries)
+        return tf.reduce_sum(values * entries)
+
     def cond(
         self,
         pred: bool,

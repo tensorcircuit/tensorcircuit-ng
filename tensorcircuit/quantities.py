@@ -161,6 +161,26 @@ def trace_product(*o: Union[Tensor, QuOperator]) -> Tensor:
         ):
             return backend.sum(prod * backend.transpose(o[-1]))
         return backend.trace(matmul(prod, o[-1]))
+    if len(o) == 2 and all(
+        not isinstance(op, QuOperator) and len(op.shape) == 2  # type: ignore[union-attr]
+        for op in o
+    ):
+        a, b = o
+        sp_a, sp_b = backend.is_sparse(a), backend.is_sparse(b)
+        if sp_a ^ sp_b:
+            sp, dense = (a, b) if sp_a else (b, a)
+            sp_shape = tuple(sp.shape)  # type: ignore[union-attr]
+            dense_shape = tuple(dense.shape)  # type: ignore[union-attr]
+            # Boolean OR and narrow integer overflow occur inside matmul.
+            if (
+                None not in sp_shape
+                and sp_shape == dense_shape[::-1]
+                and any(
+                    backend.dtype(op).startswith(("float", "bfloat", "complex"))
+                    for op in (sp, dense)
+                )
+            ):
+                return backend.sparse_dense_trace(sp, dense)
     prod = reduce(matmul, o)
     if isinstance(prod, QuOperator):
         return prod.trace().eval_matrix()

@@ -485,6 +485,11 @@ class NumpyBackend(numpy_backend.NumPyBackend, ExtendedBackend):  # type: ignore
     def is_sparse(self, a: Tensor) -> bool:
         return issparse(a)  # type: ignore
 
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        coo = sp.tocoo()
+        dense = np.asarray(dense)
+        return np.sum(coo.data * dense[coo.col, coo.row])
+
     def where(
         self,
         condition: Tensor,
