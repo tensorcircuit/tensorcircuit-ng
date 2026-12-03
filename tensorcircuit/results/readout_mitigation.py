@@ -15,7 +15,6 @@ import numpy as np
 import scipy
 import scipy.linalg as la
 import scipy.sparse.linalg as spla
-from scipy.optimize import minimize
 
 try:
     with warnings.catch_warnings():
@@ -38,6 +37,12 @@ from ..circuit import Circuit
 from ..utils import is_sequence
 
 Tensor = Any
+
+
+_SQUARE_MAX_ITERATIONS = 1000
+_SQUARE_ABSOLUTE_TOL = 1e-9
+_SQUARE_RELATIVE_TOL = 1e-6
+_SQUARE_MIN_LIPSCHITZ = 1e-12
 
 
 class ReadoutMit:
@@ -353,6 +358,95 @@ class ReadoutMit:
         else:
             raise ValueError("Unrecognized `miti_method`: %s" % method)
 
+    @staticmethod
+    def _project_simplex(v: Any) -> Any:
+        u = np.sort(v)[::-1]
+        cssv = np.cumsum(u) - 1.0
+        ind = np.arange(1, len(v) + 1)
+        cond = u - cssv / ind > 0
+        rho = ind[cond][-1]
+        theta = cssv[cond][-1] / float(rho)
+        return np.maximum(v - theta, 0.0)
+
+    def _apply_local_cals(
+        self, vec: Any, *, transpose: bool = False, inverse: bool = False
+    ) -> Any:
+        qubits = self.use_qubits if self.use_qubits is not None else self.cal_qubits
+        arr = vec.reshape([2] * len(qubits) + list(vec.shape[1:]))  # type: ignore[arg-type]
+        for axis, qubit in enumerate(qubits):  # type: ignore[var-annotated, arg-type]
+            mat = self.single_qubit_cals[qubit]  # type: ignore[index]
+            if inverse:
+                mat = np.linalg.inv(mat)
+            elif transpose:
+                mat = mat.T
+            arr = np.tensordot(mat, arr, axes=([1], [axis]))
+            arr = np.moveaxis(arr, 0, axis)
+        return arr.reshape(vec.shape)
+
+    def _solve_square(
+        self,
+        p_noisy: Any,
+        apply_c: Callable[[Any], Any],
+        apply_ct: Callable[[Any], Any],
+        lip: float,
+        max_iterations: int = _SQUARE_MAX_ITERATIONS,
+    ) -> Any:
+        if max_iterations <= 0:
+            raise ValueError("max_iterations must be positive")
+        step = 1.0 / max(lip, _SQUARE_MIN_LIPSCHITZ)
+        x = np.clip(p_noisy, 0.0, None)
+        total = float(np.sum(x))
+        x = x / total if total > 0 else np.full_like(x, 1.0 / len(x))
+        residual = apply_c(x) - p_noisy
+        if np.linalg.norm(residual, ord=np.inf) <= np.finfo(x.dtype).eps:
+            return x
+        grad = apply_ct(residual)
+        # The simplex duality gap bounds the remaining least-squares objective error.
+        tolerance = min(
+            _SQUARE_ABSOLUTE_TOL, _SQUARE_RELATIVE_TOL * float(x @ (grad - grad.min()))
+        )
+        y, t = x, 1.0
+        for iteration in range(max_iterations):
+            if iteration:
+                grad = apply_ct(apply_c(y) - p_noisy)
+            x_next = self._project_simplex(y - step * grad)
+            if (
+                np.linalg.norm(x_next - x, ord=np.inf) <= _SQUARE_ABSOLUTE_TOL
+                or iteration + 1 == max_iterations
+            ):
+                grad_next = apply_ct(apply_c(x_next) - p_noisy)
+                vertex = np.argmin(grad_next)
+                gap = float(x_next @ (grad_next - grad_next[vertex]))
+                if gap <= tolerance:
+                    break
+                if iteration + 1 == max_iterations:
+                    warnings.warn(
+                        f"Readout least squares reached {max_iterations} iterations "
+                        f"with simplex duality gap {gap:.3g} (target {tolerance:.3g})",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                    break
+                # A short projected step can hide a nearly flat feasible direction.
+                # Minimize the quadratic along the segment to the best simplex vertex.
+                direction = -x_next.copy()
+                direction[vertex] += 1.0
+                delta = apply_c(direction)
+                curvature = float(delta @ delta)
+                if curvature > 0.0:
+                    x = x_next + min(1.0, gap / curvature) * direction
+                    y, t = x, 1.0
+                    continue
+            if np.dot(y - x_next, x_next - x) > 0.0:
+                t = 1.0
+                y = x_next
+            else:
+                t_next = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * t * t))
+                y = x_next + ((t - 1.0) / t_next) * (x_next - x)
+                t = t_next
+            x = x_next
+        return x_next
+
     def mitigate_probability(
         self, probability_noise: Tensor, method: str = "inverse"
     ) -> Tensor:
@@ -367,35 +461,43 @@ class ReadoutMit:
         :rtype: Tensor
         """
         if method == "inverse" and self.local is not False:
-            qubits = self.use_qubits if self.use_qubits is not None else self.cal_qubits
             probability = np.asarray(probability_noise)
             if probability.ndim > 1:
                 probability = np.moveaxis(probability, -2, 0)
-            shape = probability.shape
-            probability = probability.reshape([2] * len(qubits) + list(shape[1:]))  # type: ignore[arg-type]
-            for axis, qubit in enumerate(qubits):  # type: ignore[var-annotated, arg-type]
-                inverse = np.linalg.inv(self.single_qubit_cals[qubit])  # type: ignore[index]
-                probability = np.tensordot(inverse, probability, axes=([1], [axis]))
-                probability = np.moveaxis(probability, 0, axis)
-            probability = probability.reshape(shape)
+            probability = self._apply_local_cals(probability, inverse=True)
             if probability.ndim > 1:
                 probability = np.moveaxis(probability, 0, -2)
             return probability
-        calmatrix = self.get_matrix()
         if method == "inverse":
+            calmatrix = self.get_matrix()
             probability_cali = np.linalg.solve(calmatrix, probability_noise)
         else:  # method="square"
+            p_noisy = np.asarray(probability_noise, dtype=np.float64).reshape(-1)
+            if self.local is not False:
+                qubits = (
+                    self.use_qubits if self.use_qubits is not None else self.cal_qubits
+                )
+                lip = 1.0
+                for q in qubits:  # type: ignore[attr-defined]
+                    lip *= float(np.linalg.norm(self.single_qubit_cals[q], 2)) ** 2  # type: ignore[index]
 
-            def fun(x: Any) -> Any:
-                return sum((probability_noise - calmatrix @ x) ** 2)
+                def apply_c(v: Any) -> Any:
+                    return self._apply_local_cals(v, transpose=False)
 
-            x0 = np.random.rand(len(probability_noise))
-            cons = {"type": "eq", "fun": lambda x: 1 - sum(x)}
-            bnds = tuple((0, 1) for x in x0)
-            res = minimize(
-                fun, x0, method="SLSQP", constraints=cons, bounds=bnds, tol=1e-6
-            )
-            probability_cali = res.x
+                def apply_ct(r: Any) -> Any:
+                    return self._apply_local_cals(r, transpose=True)
+
+            else:
+                calmatrix = np.asarray(self.get_matrix(), dtype=np.float64)
+                lip = float(np.linalg.norm(calmatrix, 2) ** 2)
+
+                def apply_c(v: Any) -> Any:
+                    return calmatrix @ v
+
+                def apply_ct(r: Any) -> Any:
+                    return calmatrix.T @ r
+
+            probability_cali = self._solve_square(p_noisy, apply_c, apply_ct, lip)
         return probability_cali
 
     def apply_readout_mitigation(
