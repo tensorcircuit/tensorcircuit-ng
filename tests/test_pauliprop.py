@@ -318,6 +318,36 @@ def test_sparse_engine_scan_match(request, backend, highp):
     assert np.allclose(K.numpy(val_scan_sparse), K.numpy(val_scan_dense), atol=1e-5)
 
 
+@pytest.mark.parametrize("keyword", ["unitary", "hamiltonian", "hermitian"])
+def test_sparse_rotation_override(npb, keyword):
+    engine = SparsePauliPropagationEngine(2, 2, buffer_size=16)
+    yi = np.kron([[0, -1j], [1j, 0]], np.eye(2))
+    theta = 0.4
+    structure = [[1, 0]]
+    state = engine.get_initial_state(structure, [1.0])
+    actual = engine.apply_gate(state, "rxx", (0, 1), {"theta": theta, keyword: yi})
+    np.testing.assert_allclose(engine.expectation(actual), np.sin(theta), atol=1e-6)
+
+    def layer(c, angle):
+        c.rxx(0, 1, theta=angle, **{keyword: yi})
+
+    value = engine.compute_expectation_scan(structure, [1.0], layer, np.array([theta]))
+    np.testing.assert_allclose(value, np.sin(theta), atol=1e-6)
+
+
+def test_sparse_scan_custom_rotation_factory(npb):
+    yi = np.kron([[0, -1j], [1j, 0]], np.eye(2))
+    custom = tc.gates.GateVF(lambda theta: tc.gates.rxx(theta=theta, unitary=yi), "rxx")
+    apply = tc.Circuit.apply_general_variable_gate_delayed(custom)
+
+    def layer(c, angle):
+        apply(c, 0, 1, theta=angle)
+
+    engine = SparsePauliPropagationEngine(2, 2, buffer_size=16)
+    value = engine.compute_expectation_scan([[1, 0]], [1.0], layer, np.array([0.4]))
+    np.testing.assert_allclose(value, np.sin(0.4), atol=1e-6)
+
+
 @pytest.mark.parametrize("backend", ["npb", "jaxb"])
 @pytest.mark.parametrize("gate_name", list(_CLIFFORD_GATES) + ["cx", "sdg"])
 def test_sparse_clifford_gates(request, backend, highp, gate_name):

@@ -34,6 +34,17 @@ SPARSE_WORD_QUBITS = 31
 _CLIFFORD_1Q_GATES = ("i", "x", "y", "z", "h", "s", "sd")
 _CLIFFORD_2Q_GATES = ("cnot", "cz", "cy", "swap", "ox", "oy", "oz")
 _CLIFFORD_GATES = _CLIFFORD_1Q_GATES + _CLIFFORD_2Q_GATES
+_PAULI_ROTATION_GATES: Dict[str, int] = {
+    "rx": 1,
+    "ry": 2,
+    "rz": 3,
+    "rxx": 5,
+    "ryy": 10,
+    "rzz": 15,
+}
+_SPARSE_GATE_FACTORIES = {
+    name: getattr(gates, name) for name in (*_CLIFFORD_GATES, *_PAULI_ROTATION_GATES)
+}
 
 
 def _gate_unitary(gate_name: str, n_wires: int, params: Any) -> Any:
@@ -753,16 +764,17 @@ class SparsePauliPropagationEngine:
         :return: Updated sparse observable state (codes, weights).
         :rtype: Any
         """
-        if len(wires) not in (1, 2):
-            raise NotImplementedError(
-                "SparsePauliPropagationEngine only supports one- and two-qubit gates."
-            )
+        gate_name = Circuit.standardize_gate(gate_name)
+        ptm = self._get_ptm(gate_name, wires, params)
+        return self._apply_ptm(state, gate_name, wires, params, ptm)
 
+    def _apply_ptm(
+        self, state: Any, gate_name: str, wires: Any, params: Any, ptm: Any
+    ) -> Any:
         indices, coeffs = state
         K = backend
-        gate_name = Circuit.standardize_gate(gate_name)
         m = len(wires)
-        ptm_complex = K.cast(self._get_ptm(gate_name, wires, params), "complex64")
+        ptm_complex = K.cast(ptm, "complex64")
 
         current = 0
         for q in wires:
@@ -771,7 +783,6 @@ class SparsePauliPropagationEngine:
                 indices[:, word] != -1, (indices[:, word] >> bit) & 3, 0
             )
 
-        # Clifford gates map each local Pauli to one signed Pauli; others to all 4**m.
         cols = [indices[:, i] for i in range(self.W)]
         if gate_name in _CLIFFORD_GATES:
             target = K.gather1d(
@@ -780,6 +791,28 @@ class SparsePauliPropagationEngine:
             flat_coeffs = coeffs * K.gather1d(
                 K.reshape(K.transpose(ptm_complex), [-1]), current * 4**m + target
             )
+        elif gate_name in _PAULI_ROTATION_GATES and not (
+            isinstance(params, dict)
+            and {"unitary", "hamiltonian", "hermitian"}.intersection(params)
+        ):
+            gen = K.convert_to_tensor(_PAULI_ROTATION_GATES[gate_name], dtype="int64")
+            flipped = K.bitwise_xor(current, gen)
+            offset = current * 4**m
+            target = K.reshape(K.stack([current, flipped], axis=1), [-1])
+            pair_idx = K.reshape(
+                K.stack(
+                    [offset + current, offset + flipped],
+                    axis=1,
+                ),
+                [-1],
+            )
+            multipliers = K.gather1d(
+                K.reshape(K.transpose(ptm_complex), [-1]), pair_idx
+            )
+            flat_coeffs = (
+                K.reshape(K.stack([coeffs, coeffs], axis=1), [-1]) * multipliers
+            )
+            cols = [K.repeat(col, 2, axis=0) for col in cols]
         else:
             target = K.convert_to_tensor(
                 np.tile(np.arange(4**m), K.shape_tuple(indices)[0]), dtype="int64"
@@ -861,7 +894,13 @@ class SparsePauliPropagationEngine:
             c = Circuit(self.N)
             layer(c, p)
             for op in reversed(c.to_qir()):
-                s = self.apply_gate(s, *_qir_gate_args(op))
+                gatef = op.get("gatef")
+                name = getattr(gatef, "n", "any")
+                if _SPARSE_GATE_FACTORIES.get(name) is not gatef:
+                    name = "any"
+                wires = op["index"]
+                ptm = self._get_ptm("any", wires, {"unitary": op["gate"].tensor})
+                s = self._apply_ptm(s, name, wires, op.get("parameters"), ptm)
             return s
 
         final_state = K.scan(step, params[::-1], state)
