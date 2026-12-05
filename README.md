@@ -527,6 +527,8 @@ Reference paper: https://arxiv.org/abs/2609.06643.
 
 - Efficient Quantum Simulation of Electron-Phonon Systems by Variational Basis State Encoder: https://arxiv.org/abs/2301.01442 (published in PRR).
 
+- Trainability Enhancement of Parameterized Quantum Circuits via Reduced-Domain Parameter Initialization: https://arxiv.org/abs/2302.06858 (published in PRApplied).
+
 - Variational Quantum Simulations of Finite-Temperature Dynamical Properties via Thermofield Dynamics: https://arxiv.org/abs/2206.05571.
 
 - Understanding quantum machine learning also requires rethinking generalization: https://arxiv.org/abs/2306.13461 (published in Nature Communications).
@@ -557,17 +559,23 @@ Reference paper: https://arxiv.org/abs/2609.06643.
 
 - Non-Markovianity benefits quantum dynamics simulation: https://arxiv.org/abs/2311.17622.
 
+- A Hybrid Quantum Computing Pipeline for Real World Drug Discovery: https://arxiv.org/abs/2401.03759 (published in Scientific Reports).
+
 - Variational post-selection for ground states and thermal states simulation: https://arxiv.org/abs/2402.07605 (published in QST).
 
 - Subsystem information capacity in random circuits and Hamiltonian dynamics: https://arxiv.org/abs/2405.05076 (published in Quantum). Code implementation: https://github.com/sxzgroup/subsystem_information_capacity.
 
 - Symmetry restoration and quantum Mpemba effect in symmetric random circuits: https://arxiv.org/abs/2403.08459 (published in PRL).
 
+- End-to-End Variational Quantum Sensing: https://arxiv.org/abs/2403.02394 (published in npj Quantum Information).
+
 - Quantum Mpemba effects in many-body localization systems: https://arxiv.org/abs/2408.07750.
 
 - Imaginary-time Mpemba Effect in Quantum Many-Body Systems: https://arxiv.org/abs/2409.06547 (published in PRL).
 
 - Supersymmetry dynamics on Rydberg atom arrays: https://arxiv.org/abs/2410.21386 (published in PRB).
+
+- Mixed-State Quantum Denoising Diffusion Probabilistic Model: https://arxiv.org/abs/2411.17608 (published in PRA).
 
 - Dynamic parameterized quantum circuits: expressive and barren-plateau free: https://arxiv.org/abs/2411.05760.
 
