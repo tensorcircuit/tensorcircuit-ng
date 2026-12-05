@@ -3543,3 +3543,23 @@ def test_ritz_response_single_precision_batch(jaxb):
         reference,
         atol=2e-5,
     )
+
+
+def test_batched_block_contraction_promotes_operands(jaxb, highp):
+    metadata = (((0, 0), (1, 1)), ((1, 1), (1, 1)))
+    plan = block_ops.prepare_contraction("ab,bc->ac", metadata, metadata)
+    left = jnp.array([[1j]], dtype=jnp.complex64)
+    right = jnp.array([[1.000000000001]], dtype=jnp.float64)
+    expected = jnp.tensordot(left, right, axes=1)
+    for block in jax.jit(plan)((left, left), (right, right)):
+        assert block.dtype == expected.dtype
+        np.testing.assert_array_equal(block, expected)
+
+
+def test_block_contraction_preserves_complex_products_in_real_output(jaxb):
+    metadata = (((0, 0), (1, 1)), ((1, 1), (1, 1)))
+    plan = block_ops.prepare_contraction("ab,bc->ac", metadata, metadata)
+    blocks = (jnp.array([[1.0]]), jnp.array([[1j]]))
+    for result, expected in zip(jax.jit(plan)(blocks, blocks), (1.0, -1.0)):
+        assert result.dtype == blocks[0].dtype
+        np.testing.assert_array_equal(result, [[expected]])

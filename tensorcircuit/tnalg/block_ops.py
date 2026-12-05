@@ -36,27 +36,56 @@ class BlockContraction:
                     jnp.tensordot(left[0], right[0], self.axes), self.permutation
                 ),
             )
+        dtype = jnp.result_type(left[0], right[0])
+        l_axes = tuple(a + 1 for a in self.axes[0])
+        r_axes = tuple(a + 1 for a in self.axes[1])
+        batch_perm = (0,) + tuple(p + 1 for p in self.permutation)
         result: list[Any] = [None] * len(self.output[0])
         for shape, outputs, terms in self.groups:
-            value = jnp.zeros(
-                (len(outputs),) + shape, dtype=jnp.result_type(left[0], right[0])
-            )
+            accum: list[Any] = [None] * len(outputs)
             for left_unique, right_unique, left_rows, right_rows, destinations in terms:
-                a = jnp.stack(tuple(left[i] for i in left_unique))[
-                    jnp.asarray(left_rows)
-                ]
-                b = jnp.stack(tuple(right[i] for i in right_unique))[
-                    jnp.asarray(right_rows)
-                ]
-                values = jax.vmap(
-                    lambda x, y: jnp.transpose(
-                        jnp.tensordot(x, y, self.axes), self.permutation
+                if len(left_rows) == 1:
+                    v = jnp.transpose(
+                        jnp.tensordot(
+                            left[left_unique[left_rows[0]]],
+                            right[right_unique[right_rows[0]]],
+                            self.axes,
+                        ),
+                        self.permutation,
                     )
-                )(a, b)
-                value = value.at[jnp.asarray(destinations)].add(values)
+                    dest = destinations[0]
+                    accum[dest] = (
+                        v if accum[dest] is None else accum[dest] + v
+                    ).astype(dtype)
+                    continue
+                a = jnp.stack(tuple(left[left_unique[r]] for r in left_rows))
+                b = jnp.stack(tuple(right[right_unique[r]] for r in right_rows))
+                operand_dtype = jnp.result_type(a, b)
+                a, b = a.astype(operand_dtype), b.astype(operand_dtype)
+                values = jnp.transpose(
+                    jax.lax.dot_general(a, b, ((l_axes, r_axes), ((0,), (0,)))),
+                    batch_perm,
+                )
+                if len(set(destinations)) != len(destinations):
+                    values = jax.ops.segment_sum(
+                        values, jnp.asarray(destinations), num_segments=len(outputs)
+                    )
+                    rows = range(len(outputs))
+                else:
+                    rows = destinations
+                for index, dest in enumerate(rows):
+                    value = values[index]
+                    if accum[dest] is not None:
+                        value = accum[dest] + value
+                    accum[dest] = value.astype(dtype)
             for row, output in enumerate(outputs):
-                result[output] = value[
-                    (row,) + tuple(slice(0, d) for d in self.output[1][output])
+                val = (
+                    accum[row]
+                    if accum[row] is not None
+                    else jnp.zeros(shape, dtype=dtype)
+                )
+                result[output] = val[
+                    tuple(slice(0, dim) for dim in self.output[1][output])
                 ]
         return tuple(result)
 
