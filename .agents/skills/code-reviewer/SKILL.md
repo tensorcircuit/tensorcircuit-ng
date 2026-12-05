@@ -36,6 +36,11 @@ When tasked with reviewing or auditing a TensorCircuit-NG (TC-NG) codebase, you 
 - **Native Operations**: Prefer backend-native tensor operators over falling back to Numpy lists/arrays where applicable.
 - **Scan for Depth**: Use `tc.backend.scan` for deep, repetitive circuit structures.
 - **Avoid Side Effects**: No global state mutations within potentially JIT-ed regions.
+- **Weighing Performance PRs** (guidelines, not hard rules; judge each PR as a whole):
+    - The main path is the JIT-compiled steady state, so measure that first; a warm eager run is not it. Also measure eager and compile time: a clear eager regression is a warning sign.
+    - Weigh the main-path gain against maintainability. Little change in the JIT steady state together with a real maintainability cost leans toward not merging. With no maintainability cost (e.g., a one-line fix), a shorter compile time or a much faster eager path can still be worth merging.
+    - Be wary of speedups bought with caches or a second implementation path (e.g., static precompute plus dynamic fallback). Each adds maintenance burden and needs a clear main-path gain.
+- **No Internal vmap**: Do not accept batching over user-level inputs inside the library (an internal `vmap`) when the function already supports an outer `vmap` by the user with similar performance. Batching inside trades memory for time on the user's behalf; leaving the `vmap` outside lets users choose that trade-off.
 
 ### 5. Code Quality & Static Analysis
 - **Programming Paradigms**: Avoid over-defensive programming; trust internal invariants where reasonable. Use `try...except` sparingly and never use broad catch-all blocks like `except Exception:`. Fail fast and expose problems early rather than masking them with silent failures or broad error handling.
