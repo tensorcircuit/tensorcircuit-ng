@@ -252,6 +252,18 @@ VQEX 在 MBL 相位识别上的应用见 [教程](https://github.com/tensorcircu
 
 参考论文: https://arxiv.org/abs/2607.03105。
 
+### 扩散流体力学中的纠缠借贷
+
+关于电荷守恒的纠缠借贷的模拟代码和源数据，包括精确固定电荷谱、U(1) 随机线路动力学以及双副本 MPS 演化，见 [项目仓库](https://github.com/sxzgroup/charge_conserving_entanglement_embezzlement)。
+
+参考论文: https://arxiv.org/abs/2609.26362。
+
+### Schmidt 尺度上的纠缠增长与输运
+
+关于随机场 XXZ 动力学中 Schmidt 尺度集中和主 Schmidt 尺度输运的模拟代码和源数据，见 [项目仓库](https://github.com/sxzgroup/schmidt-scales)。
+
+参考论文: https://arxiv.org/abs/2609.06643。
+
 ## 用户
 
 我们的用户，开发者和合作伙伴：

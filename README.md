@@ -504,6 +504,18 @@ The [ORBIT-Q](https://sxzgroup.github.io/ORBIT-Q/) benchmark evaluates autonomou
 
 Reference paper: https://arxiv.org/abs/2607.03105.
 
+### Entanglement Embezzlement from Diffusive Hydrodynamics
+
+For the simulation code and source data on charge-conserving entanglement embezzlement, including exact fixed-charge spectra, U(1) random-circuit dynamics, and two-replica MPS evolution, see the [project repo](https://github.com/sxzgroup/charge_conserving_entanglement_embezzlement).
+
+Reference paper: https://arxiv.org/abs/2609.26362.
+
+### Entanglement Growth as Transport Across Schmidt Scales
+
+For the simulation code and source data on Schmidt-scale concentration and dominant-Schmidt-scale transport in random-field XXZ dynamics, see the [project repo](https://github.com/sxzgroup/schmidt-scales).
+
+Reference paper: https://arxiv.org/abs/2609.06643.
+
 ### More works
 
 <details>
@@ -553,6 +565,8 @@ Reference paper: https://arxiv.org/abs/2607.03105.
 
 - Quantum Mpemba effects in many-body localization systems: https://arxiv.org/abs/2408.07750.
 
+- Imaginary-time Mpemba Effect in Quantum Many-Body Systems: https://arxiv.org/abs/2409.06547 (published in PRL).
+
 - Supersymmetry dynamics on Rydberg atom arrays: https://arxiv.org/abs/2410.21386 (published in PRB).
 
 - Dynamic parameterized quantum circuits: expressive and barren-plateau free: https://arxiv.org/abs/2411.05760.
@@ -561,7 +575,11 @@ Reference paper: https://arxiv.org/abs/2607.03105.
 
 - Quantum deep generative prior with programmable quantum circuits: https://www.nature.com/articles/s42005-024-01765-9 (published in Communications Physics).
 
+- Quantum Machine Learning of Molecular Energies with Hybrid Quantum-Neural Wavefunction: https://arxiv.org/abs/2501.04264 (published in Digital Discovery). Code: https://github.com/tensorcircuit/TenCirChem-NG.
+
 - Symmetry Breaking Dynamics in Quantum Many-Body Systems: https://arxiv.org/abs/2501.13459 (published in CPL).
+
+- Skin Effect Induced Anomalous Dynamics from Charge-Fluctuating Initial States: https://arxiv.org/abs/2504.21631 (published in PRB).
 
 - Entanglement growth and information capacity in a quasiperiodic system with a single-particle mobility edge: https://arxiv.org/abs/2506.18076.
 
@@ -574,6 +592,12 @@ Reference paper: https://arxiv.org/abs/2607.03105.
 - Quantum Mpemba effect in long-ranged U(1)-symmetric random circuits: https://arxiv.org/abs/2512.06775 (published in PRB).
 
 - A Qudit-native Framework for Discrete Time Crystals: https://arxiv.org/abs/2512.04577.
+
+- Post-Selection-Free Decoding of Measurement-Induced Area-Law Phases via Neural Networks: https://arxiv.org/abs/2604.03550 (published in QST).
+
+- LLM-Driven Cross-Paradigm Design for Quantum Optimal Control: https://arxiv.org/abs/2607.17498.
+
+- Pretrained Neural Generation of Quantum Circuits for Many-Body Dynamics: https://arxiv.org/abs/2612.01203.
 
 </details>
 
