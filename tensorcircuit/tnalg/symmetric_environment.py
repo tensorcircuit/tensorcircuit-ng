@@ -10,8 +10,9 @@ import jax
 import jax.numpy as jnp
 
 from .layout import MPOSpec, MPSSpec
+from .mps import _stack_block_sites
 from .symmetry import SectorIndex
-from .block_ops import Metadata, align_blocks, prepare_contraction
+from .block_ops import BlockContraction, Metadata, align_blocks, prepare_contraction
 from .environment import EnvironmentState
 
 Array = Any
@@ -445,16 +446,8 @@ def mpo_update_left(
     :rtype: LegalEnvironment
     """
     metadata, plans = prepare_mpo_site(mps_spec, mpo_spec, site)
-    first, second, third = plans[0]
-    value = first(environment.blocks, mps_buffers)
-    value = second(value, mpo_buffers)
-    value = third(value, tuple(jnp.conj(block) for block in mps_buffers))
-    blocks = align_blocks(
-        third.output,
-        value,
-        metadata[3],
-        jnp.result_type(mps_buffers[0], mpo_buffers[0]),
-    )
+    step = _mpo_expectation_step(plans[0], metadata[3])
+    blocks, _ = step(environment.blocks, (mps_buffers, mpo_buffers))
     return LegalEnvironment(mps_spec, mpo_spec, site + 1, blocks)
 
 
@@ -655,6 +648,38 @@ def mpo_bond_matvec(
     )
 
 
+def _layout_metadata_key(layout: Any) -> Any:
+    return (
+        layout.block_coordinates,
+        layout.block_shapes,
+        tuple(index.degeneracies for index in layout.indices),
+    )
+
+
+@lru_cache(maxsize=128)
+def _mpo_expectation_step(plans: Any, target_meta: Metadata) -> Any:
+    def step(
+        carry: Tuple[Array, ...],
+        site_pair: Tuple[Tuple[Array, ...], Tuple[Array, ...]],
+    ) -> Tuple[Tuple[Array, ...], None]:
+        mps_site, mpo_site = site_pair
+        first, second, third = plans
+        val = first(carry, mps_site)
+        val = second(val, mpo_site)
+        val = third(val, tuple(jnp.conj(b) for b in mps_site))
+        return (
+            align_blocks(
+                third.output,
+                val,
+                target_meta,
+                jnp.result_type(mps_site[0], mpo_site[0]),
+            ),
+            None,
+        )
+
+    return step
+
+
 def mpo_expectation(
     mps_spec: MPSSpec,
     mpo_spec: MPOSpec,
@@ -675,19 +700,54 @@ def mpo_expectation(
     :return: The scalar expectation value.
     :rtype: Array
     """
-    environment = mpo_left_boundary(
-        mps_spec, mpo_spec, jnp.result_type(mps_buffers[0][0], mpo_buffers[0][0])
-    )
+    assert mps_spec.site_layouts is not None and mpo_spec.site_layouts is not None
+    dtype = jnp.result_type(mps_buffers[0][0], mpo_buffers[0][0])
+    blocks = mpo_left_boundary(mps_spec, mpo_spec, dtype).blocks
+    runs: list[tuple[Any, Any, Any, list[int]]] = []
     for site in range(mps_spec.nsites):
-        environment = mpo_update_left(
-            mps_spec,
-            mpo_spec,
-            site,
-            environment,
-            mps_buffers[site],
-            mpo_buffers[site],
+        metadata, plans = prepare_mpo_site(mps_spec, mpo_spec, site)
+        key = (
+            _layout_metadata_key(mps_spec.site_layouts[site]),
+            _layout_metadata_key(mpo_spec.site_layouts[site]),
+            environment_metadata(mps_spec, mpo_spec, site),
+            environment_metadata(mps_spec, mpo_spec, site + 1),
         )
-    return environment[0][0, 0, 0]
+        if runs and runs[-1][0] == key and key[2] == key[3]:
+            runs[-1][3].append(site)
+        else:
+            runs.append((key, plans[0], metadata[3], [site]))
+
+    for _, plans, target_meta, sites in runs:
+        step = _mpo_expectation_step(plans, target_meta)
+        if len(sites) == 1:
+            site = sites[0]
+            blocks, _ = step(blocks, (mps_buffers[site], mpo_buffers[site]))
+        else:
+            blocks, _ = jax.lax.scan(
+                step,
+                blocks,
+                (
+                    _stack_block_sites(mps_buffers, sites),
+                    _stack_block_sites(mpo_buffers, sites),
+                ),
+            )
+    return blocks[0][0, 0, 0]
+
+
+@lru_cache(maxsize=128)
+def _mpo_second_moment_step(site_plans: Tuple[BlockContraction, ...]) -> Any:
+    def step(
+        carry: Tuple[Array, ...],
+        site_pair: Tuple[Tuple[Array, ...], Tuple[Array, ...]],
+    ) -> Tuple[Tuple[Array, ...], None]:
+        mps_site, mpo_site = site_pair
+        p0, p1, p2, p3 = site_plans
+        val = p0(carry, mps_site)
+        val = p1(val, mpo_site)
+        val = p2(val, mpo_site)
+        return p3(val, tuple(jnp.conj(a) for a in mps_site)), None
+
+    return step
 
 
 def mpo_second_moment(
@@ -713,26 +773,46 @@ def mpo_second_moment(
     assert mps_spec.site_layouts is not None and mpo_spec.site_layouts is not None
     dtype = jnp.result_type(mps_buffers[0][0], mpo_buffers[0][0])
     metadata: Metadata = (((0, 0, 0, 0),), ((1, 1, 1, 1),))
-    values = (jnp.ones((1, 1, 1, 1), dtype=dtype),)
+    values: Tuple[Array, ...] = (jnp.ones((1, 1, 1, 1), dtype=dtype),)
+    runs: list[tuple[Any, Tuple[BlockContraction, ...], list[int]]] = []
     for site in range(mps_spec.nsites):
         mps = mps_spec.site_layouts[site]
         mpo = mpo_spec.site_layouts[site]
-        mps_metadata = (mps.block_coordinates, mps.block_shapes)
-        mpo_metadata = (mpo.block_coordinates, mpo.block_shapes)
-        operations = (
-            ("abcd,drh->abcrh", mps_metadata, mps_buffers[site]),
-            ("abcrh,cqrg->abqhg", mpo_metadata, mpo_buffers[site]),
-            ("abqhg,bpqf->aphgf", mpo_metadata, mpo_buffers[site]),
-            (
-                "aphgf,ape->efgh",
-                mps_metadata,
-                tuple(jnp.conj(a) for a in mps_buffers[site]),
-            ),
-        )
-        for equation, operand_metadata, operand in operations:
-            plan = prepare_contraction(equation, metadata, operand_metadata)
-            values = plan(values, operand)
-            metadata = plan.output
-            if not values:
+        mps_meta = (mps.block_coordinates, mps.block_shapes)
+        mpo_meta = (mpo.block_coordinates, mpo.block_shapes)
+        in_meta = metadata
+        site_plans_list: list[BlockContraction] = []
+        cur_meta = metadata
+        for eq, op_meta in (
+            ("abcd,drh->abcrh", mps_meta),
+            ("abcrh,cqrg->abqhg", mpo_meta),
+            ("abqhg,bpqf->aphgf", mpo_meta),
+            ("aphgf,ape->efgh", mps_meta),
+        ):
+            plan = prepare_contraction(eq, cur_meta, op_meta)
+            site_plans_list.append(plan)
+            cur_meta = plan.output
+            if not cur_meta[0]:
                 return jnp.zeros((), dtype=dtype)
+        metadata = cur_meta
+        key = (in_meta, metadata, mps_meta, mpo_meta)
+        if runs and runs[-1][0] == key and in_meta == metadata:
+            runs[-1][2].append(site)
+        else:
+            runs.append((key, tuple(site_plans_list), [site]))
+
+    for _, site_plans, sites in runs:
+        step = _mpo_second_moment_step(site_plans)
+        if len(sites) == 1:
+            site = sites[0]
+            values, _ = step(values, (mps_buffers[site], mpo_buffers[site]))
+        else:
+            values, _ = jax.lax.scan(
+                step,
+                values,
+                (
+                    _stack_block_sites(mps_buffers, sites),
+                    _stack_block_sites(mpo_buffers, sites),
+                ),
+            )
     return values[0][0, 0, 0, 0]

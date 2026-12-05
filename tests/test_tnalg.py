@@ -2538,6 +2538,30 @@ def _symmetric_statevector(mps):
     )
 
 
+def test_uniform_z2_observables_match_dense(jaxb, highp):
+    n = 8
+    spec = tc.tnalg.MPSSpec.z2(nsites=n, chi=4)
+    state, _ = tc.tnalg.random_mps(jax.random.key(42), spec=spec, dtype=jnp.complex128)
+    sites = np.arange(n)
+    bonds = sites[:-1]
+    codes = np.zeros((2 * n - 1, n), dtype=np.int32)
+    codes[sites, sites] = 3
+    codes[n + bonds, bonds] = codes[n + bonds, bonds + 1] = 1
+    _, build = tc.tnalg.compile_mpo(codes, spec.physical_indices)
+    mpo = build(jnp.concatenate([jnp.full(n, 0.8), -jnp.ones(n - 1)]))
+
+    psi = _symmetric_statevector(state)
+    norm = np.linalg.norm(psi)
+    np.testing.assert_allclose(tc.tnalg.norm(state), norm, atol=1e-10)
+    psi = psi / norm
+    h_psi = xyz_hamiltonian(n, xx=-1, yy=0, zz=0, x_field=0, z_field=0.8) @ psi
+    energy = np.vdot(psi, h_psi)
+    np.testing.assert_allclose(tc.tnalg.expectation(state, mpo), energy, atol=1e-10)
+    np.testing.assert_allclose(
+        tc.tnalg.variance(state, mpo), np.vdot(h_psi, h_psi) - energy**2, atol=1e-10
+    )
+
+
 def _phase_aligned(candidate, reference):
     return candidate * np.exp(-1j * np.angle(np.vdot(reference, candidate)))
 
