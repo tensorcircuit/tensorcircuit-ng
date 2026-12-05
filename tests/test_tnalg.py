@@ -3543,3 +3543,17 @@ def test_ritz_response_single_precision_batch(jaxb):
         reference,
         atol=2e-5,
     )
+
+
+def test_tebd_identity_and_empty_term_groups(jaxb):
+    _, build = tc.tnalg.compile_tebd_gates(
+        np.array([[0], [3]]), (2,), coefficient_indices=[0, 0]
+    )
+    onsite, bonds = jax.jit(build)(jnp.array([0.75]))
+    np.testing.assert_allclose(onsite[0], np.diag([1.5, 0.0]))
+    assert bonds == ()
+
+    _, empty = tc.tnalg.compile_tebd_gates(np.empty((0, 2), dtype=int), (2, 2))
+    onsite, bonds = empty(jnp.empty(0))
+    np.testing.assert_array_equal(onsite, np.zeros((2, 2, 2)))
+    np.testing.assert_array_equal(bonds, np.zeros((1, 2, 2, 2, 2)))
