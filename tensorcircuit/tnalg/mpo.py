@@ -32,8 +32,6 @@ from .tensor import SymTensor, to_dense
 Array = Any
 NumpyArray = np.ndarray[Any, Any]
 Component = tuple[Any, tuple[tuple[int, int, NumpyArray], ...]]
-Path = tuple[int, tuple[Any, ...], tuple[Component, ...], int, int]
-PathPositions = tuple[tuple[tuple[int, int, int, NumpyArray], ...], ...]
 
 
 def _operator_components(index: Any, operator: NumpyArray) -> Tuple[Component, ...]:
@@ -83,25 +81,6 @@ def _component_key(component: Component) -> tuple[Any, ...]:
     )
 
 
-def _append_conserving_paths(
-    paths: list[Path],
-    coefficient: int,
-    choices: Tuple[Tuple[Component, ...], ...],
-    start: int,
-    end: int,
-    symmetry: Any,
-) -> None:
-    zero = (0,) * symmetry.rank
-    for components in product(*choices):
-        transfer = zero
-        transfers = [zero]
-        for component_transfer, _ in components:
-            transfer = symmetry.add(transfer, component_transfer)
-            transfers.append(transfer)
-        if transfer == zero:
-            paths.append((coefficient, tuple(transfers), components, start, end))
-
-
 def _compile_mpo_paths(
     codes: NumpyArray,
     site_tables: Tuple[NumpyArray, ...],
@@ -112,90 +91,121 @@ def _compile_mpo_paths(
     dense: bool = False,
 ) -> Tuple[MPOSpec, Callable[[Array], "MPOState"]]:
     """
-    Compile shared-tail finite-state paths, including the trivial dense group.
+    Compile shared-tail finite-state paths over active term windows.
     """
     symmetry = physical_indices[0].symmetry
     nterms, nsites = codes.shape
-    paths: list[Path] = []
     zero = (0,) * symmetry.rank
     components_by_site = tuple(
         tuple(_operator_components(index, operator) for operator in table)
         for index, table in zip(physical_indices, site_tables)
     )
+    comp_keys_by_site = tuple(
+        tuple(tuple(_component_key(c) for c in comps) for comps in site_comps)
+        for site_comps in components_by_site
+    )
+    id_comp_by_site = tuple(components_by_site[s][0][0] for s in range(nsites))
+
+    active_paths: list[tuple[int, int, int, tuple[Any, ...], Any, Any]] = []
     for term in range(nterms):
         support = np.flatnonzero(codes[term])
         start, end = (int(support[0]), int(support[-1])) if len(support) else (0, 0)
-        choices = tuple(
-            components[code]
-            for components, code in zip(components_by_site, codes[term])
+        act_choices = tuple(
+            components_by_site[s][codes[term, s]] for s in range(start, end + 1)
         )
-        _append_conserving_paths(
-            paths, int(coefficient_indices[term]), choices, start, end, symmetry
+        act_key_choices = tuple(
+            comp_keys_by_site[s][codes[term, s]] for s in range(start, end + 1)
         )
+        for comps, keys in zip(product(*act_choices), product(*act_key_choices)):
+            transfer = zero
+            path_transfers: list[Any] = [zero]
+            for c_tr, _ in comps:
+                transfer = symmetry.add(transfer, c_tr)
+                path_transfers.append(transfer)
+            if transfer == zero:
+                active_paths.append(
+                    (
+                        int(coefficient_indices[term]),
+                        start,
+                        end,
+                        tuple(path_transfers),
+                        comps,
+                        keys,
+                    )
+                )
+
     tails: dict[Any, int] = {}
-    tail_ids = []
-    for _, _, components, _, _ in paths:
-        suffix = 0
-        identifiers = [0] * nsites
-        for site in range(nsites - 1, -1, -1):
-            key = (_component_key(components[site]), suffix)
+    id_suffix = [0] * (nsites + 1)
+    suffix = 0
+    for site in range(nsites - 1, -1, -1):
+        key = (comp_keys_by_site[site][0][0], suffix)
+        if key not in tails:
+            tails[key] = len(tails) + 1
+        suffix = tails[key]
+        id_suffix[site] = suffix
+
+    tail_ids: list[list[int]] = []
+    for _, start, end, _, _, act_keys in active_paths:
+        suffix = id_suffix[end + 1]
+        ids = [0] * (end - start + 1)
+        for off in range(end - start, -1, -1):
+            key = (act_keys[off], suffix)
             if key not in tails:
                 tails[key] = len(tails) + 1
             suffix = tails[key]
-            identifiers[site] = suffix
-        tail_ids.append(identifiers)
-    path_states: list[tuple[int, ...]] = []
-    state_charges: list[tuple[Any, ...]] = []
-    for bond in range(nsites + 1):
-        if bond in (0, nsites):
-            path_states.append(tuple(0 for _ in paths))
-            state_charges.append((zero,))
-            continue
-        state_ids: dict[Any, int] = {("left",): 0, ("right",): 1}
-        charges: list[Any] = [zero, zero]
-        state_positions: list[int] = []
-        for path_index, (_, transfers, _, start, end) in enumerate(paths):
-            if bond <= start:
-                state_positions.append(0)
-                continue
-            if bond > end:
-                state_positions.append(1)
-                continue
-            state_key = (tail_ids[path_index][bond],)
-            if state_key not in state_ids:
-                state_ids[state_key] = len(state_ids)
-                charges.append(transfers[bond])
-            state_positions.append(state_ids[state_key])
-        path_states.append(tuple(state_positions))
-        state_charges.append(tuple(charges))
-    bond_indices: list[Any] = []
-    for bond in range(nsites + 1):
-        sectors = tuple((charge, 1) for charge in state_charges[bond])
-        bond_indices.append(
-            type(physical_indices[0]).from_basis(
-                symmetry=symmetry,
-                basis_charges=tuple(charge for charge, _ in sectors),
-                flow=1,
-            )
+            ids[off] = suffix
+        tail_ids.append(ids)
+
+    bond_state_ids: list[dict[Any, int]] = [
+        {("left",): 0, ("right",): 1} if 0 < b < nsites else {}
+        for b in range(nsites + 1)
+    ]
+    bond_charges: list[list[Any]] = [
+        [zero, zero] if 0 < b < nsites else [zero] for b in range(nsites + 1)
+    ]
+    path_bond_states: list[tuple[int, ...]] = []
+    for path_idx, (_, start, end, transfers, _, _) in enumerate(active_paths):
+        site_states: list[int] = []
+        ids = tail_ids[path_idx]
+        for bond in range(start, end + 2):
+            if bond in (0, nsites) or bond <= start:
+                site_states.append(0)
+            elif bond > end:
+                site_states.append(1)
+            else:
+                state_key = (ids[bond - start],)
+                state_map = bond_state_ids[bond]
+                if state_key not in state_map:
+                    state_map[state_key] = len(state_map)
+                    bond_charges[bond].append(transfers[bond - start])
+                site_states.append(state_map[state_key])
+        path_bond_states.append(tuple(site_states))
+
+    bond_indices = [
+        type(physical_indices[0]).from_basis(
+            symmetry=symmetry, basis_charges=tuple(bond_charges[b]), flow=1
         )
+        for b in range(nsites + 1)
+    ]
     layouts: list[BlockLayout] = []
+    coord_maps: list[dict[Any, int]] = []
     for site in range(nsites):
         left = bond_indices[site]
         physical_out = physical_indices[site]
         physical_in = physical_indices[site].dual()
         right = bond_indices[site + 1].dual()
+        right_map = {c: idx for idx, c in enumerate(right.charges)}
         coordinates = []
         shapes = []
         for left_sector, left_charge in enumerate(left.charges):
             for output_sector, output_charge in enumerate(physical_out.charges):
                 for input_sector, input_charge in enumerate(physical_in.charges):
                     target = symmetry.add(
-                        left_charge,
-                        symmetry.subtract(output_charge, input_charge),
+                        left_charge, symmetry.subtract(output_charge, input_charge)
                     )
-                    if target not in right.charges:
+                    right_sector = right_map.get(target)
+                    if right_sector is None:
                         continue
-                    right_sector = right.charges.index(target)
                     coordinates.append(
                         (left_sector, output_sector, input_sector, right_sector)
                     )
@@ -215,89 +225,100 @@ def _compile_mpo_paths(
                 block_shapes=tuple(shapes),
             )
         )
-    path_positions: list[PathPositions] = []
-    for path_position, (_, transfers, components, _, _) in enumerate(paths):
-        site_positions: list[tuple[tuple[int, int, int, NumpyArray], ...]] = []
-        for site, (_, blocks) in enumerate(components):
-            left_position = (
-                (0, 0)
-                if site == 0
-                else _sector_position(
-                    bond_indices[site],
-                    bond_indices[site].basis_to_canonical[
-                        path_states[site][path_position]
-                    ],
-                )
-            )
-            right_position = (
-                (0, 0)
-                if site == nsites - 1
-                else _sector_position(
-                    bond_indices[site + 1],
-                    bond_indices[site + 1].basis_to_canonical[
-                        path_states[site + 1][path_position]
-                    ],
-                )
-            )
-            block_positions: list[tuple[int, int, int, NumpyArray]] = []
-            for output_sector, input_sector, matrix in blocks:
-                coordinate = (
+        coord_maps.append({coord: idx for idx, coord in enumerate(coordinates)})
+
+    max_start = max((p[1] for p in active_paths), default=0)
+    min_end = min((p[2] for p in active_paths), default=nsites)
+    edges_raw: list[tuple[int, int, int, int, NumpyArray, Any]] = []
+    active_positions: list[set[int]] = [set() for _ in range(nsites)]
+    populated_edges = set()
+
+    def bond_position(bond: int, state: int) -> Tuple[int, int]:
+        if bond in (0, nsites):
+            return (0, 0)
+        index = bond_indices[bond]
+        return _sector_position(index, index.basis_to_canonical[state])
+
+    for site in range(nsites):
+        _, id_blocks = id_comp_by_site[site]
+        cmap = coord_maps[site]
+        for state_idx, needed in ((0, site < max_start), (1, site > min_end)):
+            if not needed:
+                continue
+            left_position = bond_position(site, state_idx)
+            right_position = bond_position(site + 1, state_idx)
+            for output_sector, input_sector, mat in id_blocks:
+                coord = (
                     left_position[0],
                     output_sector,
                     input_sector,
                     right_position[0],
                 )
-                if coordinate not in layouts[site].block_coordinates:
+                if coord not in cmap:
                     raise ValueError(
-                        f"invalid symmetric MPO path at site {site}: {coordinate}, "
-                        f"transfers={transfers}, blocks={layouts[site].block_coordinates}"
+                        f"invalid symmetric MPO path at site {site}: {coord}"
+                        f", transfers={zero}, blocks={layouts[site].block_coordinates}"
                     )
-                block_positions.append(
-                    (
-                        layouts[site].block_coordinates.index(coordinate),
+                pos = cmap[coord]
+                active_positions[site].add(pos)
+                edge = (site, pos, left_position[1], right_position[1], mat.tobytes())
+                populated_edges.add(edge)
+                edges_raw.append(
+                    (site, pos, left_position[1], right_position[1], mat, None)
+                )
+
+    for path_idx, (cidx, start, _, transfers, act_comps, _) in enumerate(active_paths):
+        states = path_bond_states[path_idx]
+        for off, (_, blocks) in enumerate(act_comps):
+            site = start + off
+            left_position = bond_position(site, states[off])
+            right_position = bond_position(site + 1, states[off + 1])
+            coeff = cidx if site == start else None
+            cmap = coord_maps[site]
+            for output_sector, input_sector, mat in blocks:
+                coord = (
+                    left_position[0],
+                    output_sector,
+                    input_sector,
+                    right_position[0],
+                )
+                if coord not in cmap:
+                    raise ValueError(
+                        f"invalid symmetric MPO path at site {site}: {coord}"
+                        f", transfers={transfers}, blocks={layouts[site].block_coordinates}"
+                    )
+                pos = cmap[coord]
+                active_positions[site].add(pos)
+                if coeff is None:
+                    edge = (
+                        site,
+                        pos,
                         left_position[1],
                         right_position[1],
-                        matrix,
+                        mat.tobytes(),
                     )
+                    if edge in populated_edges:
+                        continue
+                    populated_edges.add(edge)
+                edges_raw.append(
+                    (site, pos, left_position[1], right_position[1], mat, coeff)
                 )
-            site_positions.append(tuple(block_positions))
-        path_positions.append(tuple(site_positions))
 
-    active_positions: list[set[int]] = [set() for _ in range(nsites)]
-    for path in path_positions:
-        for site, position_data in enumerate(path):
-            active_positions[site].update(position for position, *_ in position_data)
-    remapped_path_positions: list[
-        list[tuple[tuple[int, int, int, NumpyArray], ...]]
-    ] = []
     pruned_layouts: list[BlockLayout] = []
+    remaps: list[dict[int, int]] = []
     for site, layout in enumerate(layouts):
         active = tuple(sorted(active_positions[site]))
         if not active:
             active = tuple(range(len(layout.block_coordinates)))
-        remap = {position: index for index, position in enumerate(active)}
+        remaps.append({pos: idx for idx, pos in enumerate(active)})
         pruned_layouts.append(
             BlockLayout(
                 indices=layout.indices,
                 total_charge=layout.total_charge,
-                block_coordinates=tuple(
-                    layout.block_coordinates[position] for position in active
-                ),
-                block_shapes=tuple(
-                    layout.block_shapes[position] for position in active
-                ),
+                block_coordinates=tuple(layout.block_coordinates[p] for p in active),
+                block_shapes=tuple(layout.block_shapes[p] for p in active),
             )
         )
-        for path_index, path in enumerate(path_positions):
-            if site == 0:
-                remapped_path_positions.append([])
-            remapped_path_positions[path_index].append(
-                tuple(
-                    (remap[position], left_offset, right_offset, matrix)
-                    for position, left_offset, right_offset, matrix in path[site]
-                )
-            )
-    final_path_positions = tuple(tuple(path) for path in remapped_path_positions)
     final_layouts = tuple(pruned_layouts)
     spec = MPOSpec(
         physical_dims=tuple(index.dimension for index in physical_indices),
@@ -307,26 +328,10 @@ def _compile_mpo_paths(
         bond_indices=None if dense else tuple(bond_indices),
         site_layouts=None if dense else final_layouts,
     )
-    edges = []
-    populated_edges = set()
-    for operator_path, positions in zip(paths, final_path_positions):
-        coefficient, _, _, start, _ = operator_path
-        for site, position_data in enumerate(positions):
-            for position, left_offset, right_offset, matrix in position_data:
-                edge = (site, position, left_offset, right_offset, matrix.tobytes())
-                if site != start and edge in populated_edges:
-                    continue
-                populated_edges.add(edge)
-                edges.append(
-                    (
-                        site,
-                        position,
-                        left_offset,
-                        right_offset,
-                        matrix,
-                        coefficient if site == start else None,
-                    )
-                )
+    edges = [
+        (site, remaps[site][pos], lo, ro, mat, c)
+        for site, pos, lo, ro, mat, c in edges_raw
+    ]
 
     def build_mpo(weights: Array) -> MPOState:
         """
