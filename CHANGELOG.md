@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add `tc.backends.register_backend` to register external backends and their tensor modules without mutating internal registries.
+
 - Add the backend method `sparse_dense_trace` for the trace of a sparse matrix times a dense matrix.
 
 - Add backend methods `unstack` and `unstack_scalars`; splitting parameters once with `unstack_scalars` instead of indexing them at every gate can accelerate JAX jit compilation.

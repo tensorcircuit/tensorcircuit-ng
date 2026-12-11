@@ -32,6 +32,7 @@ from networkx.utils import UnionFind
 
 from .backends.numpy_backend import NumpyBackend
 from .backends import get_backend
+from .backends.backend_factory import _normalize_backend_name
 
 logger = logging.getLogger(__name__)
 
@@ -154,12 +155,14 @@ def set_tensornetwork_backend(
     """
     if not backend:
         backend = get_default_backend()
+    if isinstance(backend, str):
+        backend = _normalize_backend_name(backend)
     backend_obj = get_backend(backend)
     if set_global:
-        for module in sys.modules:
-            if module.startswith(package_name):
-                setattr(sys.modules[module], "backend", backend_obj)
         tn.set_default_backend(backend)
+        for name, module in sys.modules.copy().items():
+            if name.startswith(package_name) and module is not None:
+                setattr(module, "backend", backend_obj)
     return backend_obj
 
 
@@ -206,8 +209,10 @@ def runtime_backend(backend: Optional[str] = None) -> Iterator[Any]:
     """
     old_backend = getattr(thismodule, "backend").name
     K = set_backend(backend)
-    yield K
-    set_backend(old_backend)
+    try:
+        yield K
+    finally:
+        set_backend(old_backend)
 
 
 def set_dtype(dtype: Optional[str] = None, set_global: bool = True) -> Tuple[str, str]:
