@@ -245,6 +245,7 @@ The following documentation sections briefly introduce TensorCircuit-NG to the u
    reproduce.rst
    advance.rst
    tencirpauli.rst
+   jittor.rst
    faq.rst
    sharpbits.rst
    infras.rst
