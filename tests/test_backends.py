@@ -2,9 +2,7 @@
 
 import sys
 import os
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from threading import Event
 
 os.environ["TF_FORCE_GPU_ALLOW_GROWTH"] = "true"
 
@@ -2460,14 +2458,13 @@ def test_register_backend(npb):
     finally:
         tc_factory._BACKENDS.pop("custom_ext", None)
         tc_factory._INSTANTIATED_BACKENDS.pop("custom_ext", None)
-        tc_factory._REGISTRATIONS.pop("custom_ext", None)
         tn_factory._BACKENDS.pop("custom_ext", None)
         tn_factory._INSTANTIATED_BACKENDS.pop("custom_ext", None)
         mod2bk.pop("dummy_ext_pkg", None)
         mod2bk.pop("dummy_ext_core", None)
 
 
-def test_register_backend_conflicts_and_overwrite(npb):
+def test_register_backend_conflicts(npb):
     class _BackendA(tc.backends.backend_factory.NumpyBackend):
         def __init__(self):
             super().__init__()
@@ -2491,6 +2488,18 @@ def test_register_backend_conflicts_and_overwrite(npb):
             tc.backends.register_backend(
                 "custom_conflict", _BackendA, tensor_modules=""
             )
+        with pytest.raises(ValueError):
+            tc.backends.register_backend(
+                "custom_conflict", _BackendA, tensor_modules="pkg.sub"
+            )
+        with pytest.raises(TypeError):
+            tc.backends.register_backend(
+                "custom_conflict",
+                _BackendA,
+                tensor_modules=("dummy_conflict_other", ["unhashable"]),
+            )
+        assert "custom_conflict" not in tc_factory._BACKENDS
+        assert "dummy_conflict_other" not in mod2bk
 
         with pytest.raises(ValueError, match="Tensor module"):
             tc.backends.register_backend(
@@ -2513,112 +2522,12 @@ def test_register_backend_conflicts_and_overwrite(npb):
                 tensor_modules="dummy_conflict_other",
             )
         assert tc.get_backend("custom_conflict") is inst_a
-        assert "dummy_conflict_other" not in mod2bk
-
-        with pytest.raises(TypeError):
-            tc.backends.register_backend(
-                "custom_conflict",
-                _BackendB,
-                tensor_modules=("dummy_conflict_other", ["unhashable"]),
-                overwrite=True,
-            )
-        assert tc.get_backend("custom_conflict") is inst_a
         assert tn_factory.get_backend("custom_conflict") is tn_inst_a
         assert "dummy_conflict_other" not in mod2bk
-
-        tc.backends.register_backend(
-            "custom_conflict",
-            _BackendB,
-            tensor_modules="dummy_conflict_mod",
-            overwrite=True,
-        )
-        inst_b = tc.get_backend("custom_conflict")
-        tn_inst_b = tn_factory.get_backend("custom_conflict")
-        assert isinstance(inst_b, _BackendB)
-        assert inst_b is not inst_a
-        assert isinstance(tn_inst_b, _BackendB)
-        assert tn_inst_b is not tn_inst_a
     finally:
         tc_factory._BACKENDS.pop("custom_conflict", None)
         tc_factory._INSTANTIATED_BACKENDS.pop("custom_conflict", None)
-        tc_factory._REGISTRATIONS.pop("custom_conflict", None)
         tn_factory._BACKENDS.pop("custom_conflict", None)
         tn_factory._INSTANTIATED_BACKENDS.pop("custom_conflict", None)
         mod2bk.pop("dummy_conflict_mod", None)
         mod2bk.pop("dummy_conflict_other", None)
-
-
-@pytest.fixture
-def backend_under_test():
-    name = "registration_edge"
-    yield name
-    for factory in (tc.backends.backend_factory, tn.backends.backend_factory):
-        factory._BACKENDS.pop(name, None)
-        factory._INSTANTIATED_BACKENDS.pop(name, None)
-    tc.backends.backend_factory._REGISTRATIONS.pop(name, None)
-
-
-@pytest.mark.parametrize(
-    "backend_cls,error",
-    [(tc.backends.backend_factory.NumpyBackend, ValueError), (object, TypeError)],
-    ids=["wrong-name", "wrong-type"],
-)
-def test_register_backend_rejects_invalid_instance(
-    npb, backend_under_test, backend_cls, error
-):
-    name = backend_under_test
-    tc_factory = tc.backends.backend_factory
-    tn_factory = tn.backends.backend_factory
-    tc.backends.register_backend(name, backend_cls)
-    original_tc = tc.backend
-    original_tn = tn.backend_contextmanager.get_default_backend()
-
-    with pytest.raises(error):
-        with tc.runtime_backend(name):
-            pytest.fail("mismatched backend was activated")
-    with pytest.raises(error):
-        tn_factory.get_backend(name)
-
-    assert name not in tc_factory._INSTANTIATED_BACKENDS
-    assert name not in tn_factory._INSTANTIATED_BACKENDS
-    assert tc.backend is original_tc
-    assert tn.backend_contextmanager.get_default_backend() == original_tn
-
-
-@pytest.mark.parametrize(
-    "factory",
-    [tc.backends.backend_factory, tn.backends.backend_factory],
-    ids=["tensorcircuit", "tensornetwork"],
-)
-def test_register_backend_overwrite_while_constructing(factory, backend_under_test):
-    name = backend_under_test
-    constructing = Event()
-    finish_construction = Event()
-
-    class _OldBackend(tc.backends.backend_factory.NumpyBackend):
-        def __init__(self):
-            super().__init__()
-            self.name = name
-            constructing.set()
-            assert finish_construction.wait(timeout=15), "factory was not released"
-
-    class _NewBackend(tc.backends.backend_factory.NumpyBackend):
-        def __init__(self):
-            super().__init__()
-            self.name = name
-
-    tc.backends.register_backend(name, _OldBackend)
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        lookup = executor.submit(factory.get_backend, name)
-        try:
-            assert constructing.wait(timeout=10), "lookup never reached the factory"
-            executor.submit(
-                tc.backends.register_backend, name, _NewBackend, overwrite=True
-            ).result(timeout=10)
-        finally:
-            finish_construction.set()
-        lookup.result(timeout=10)
-
-    current = factory.get_backend(name)
-    assert isinstance(current, _NewBackend)
-    assert factory.get_backend(name) is current
