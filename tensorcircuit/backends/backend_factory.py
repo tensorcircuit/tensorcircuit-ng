@@ -71,6 +71,8 @@ def register_backend(
     :type name: str
     :param backend_cls: Backend class or zero-argument factory returning a backend
         instance implementing the TensorCircuit/TensorNetwork backend interface.
+        The instance's ``.name`` must equal the registration name after stripping
+        surrounding whitespace and converting it to lowercase.
     :type backend_cls: Callable[[], bk]
     :param tensor_modules: Optional top-level Python module name or iterable of
         module names (matching ``type(tensor).__module__.split(".")[0]``) mapped to
