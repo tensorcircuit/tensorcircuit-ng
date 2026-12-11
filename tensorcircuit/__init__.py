@@ -9,7 +9,7 @@ software papers:
   NISQ Era," Quantum 7, 912 (2023), doi:10.22331/q-2023-02-02-912.
 - Shi-Xin Zhang et al., "TensorCircuit-NG: A Universal, Composable, and
   Scalable Platform for Quantum Computing and Quantum Simulation,"
-  arXiv:2602.14167 (2026).
+  Quantum Sci. Technol. 11, 0450h4 (2026), doi:10.1088/2058-9565/aec6d4.
 
 Use ``tensorcircuit.cite()`` for BibTeX or APS-formatted references.
 """

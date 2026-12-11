@@ -10,6 +10,8 @@
 
 ### Changed
 
+- `tc.cite()` and the docs now cite the published TensorCircuit-NG whitepaper, Quantum Sci. Technol. 11, 0450h4 (2026).
+
 - Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
 
 ### Fixed

@@ -13,9 +13,9 @@
   <a href="https://arxiv.org/abs/2205.10091">
     <img src="https://img.shields.io/badge/arXiv-2205.10091-teal.svg"/>
   </a>
-  <!-- arXiv 2602.14167 -->
-  <a href="https://arxiv.org/abs/2602.14167">
-    <img src="https://img.shields.io/badge/arXiv-2602.14167-teal.svg"/>
+  <!-- Quantum Sci. Technol. 11, 0450h4 (2026) -->
+  <a href="https://doi.org/10.1088/2058-9565/aec6d4">
+    <img src="https://img.shields.io/badge/DOI-10.1088%2F2058--9565%2Faec6d4-teal.svg"/>
   </a>
   <!-- PyPI -->
   <a href="https://pypi.org/project/tensorcircuit-ng/">
@@ -168,7 +168,7 @@ pip install tensorcircuit-nightly
 
 * [TensorCircuit: a Quantum Software Framework for the NISQ Era](https://quantum-journal.org/papers/q-2023-02-02-912/) (Quantum 期刊).
 
-* [TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation](https://arxiv.org/abs/2602.14167).
+* [TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation](https://iopscience.iop.org/article/10.1088/2058-9565/aec6d4) (Quantum Science and Technology 期刊).
 
 ### 说明
 
