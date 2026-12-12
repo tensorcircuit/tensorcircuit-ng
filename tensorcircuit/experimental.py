@@ -303,8 +303,7 @@ def parameter_shift_grad(
     if jit is True:
         f = backend.jit(f)
 
-    if isinstance(argnums, int):
-        argnums = [argnums]
+    argnums = (argnums,) if isinstance(argnums, int) else tuple(argnums)
 
     vfs = [backend.vmap(f, vectorized_argnums=i) for i in argnums]
 
@@ -382,8 +381,7 @@ def parameter_shift_grad_v2(
     if jit is True:
         f = backend.jit(f)
 
-    if isinstance(argnums, int):
-        argnums = [argnums]
+    argnums = (argnums,) if isinstance(argnums, int) else tuple(argnums)
 
     if random_argnums is None:
         vfs = [backend.vmap(f, vectorized_argnums=i) for i in argnums]
