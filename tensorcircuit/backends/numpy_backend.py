@@ -5,7 +5,7 @@ Backend magic inherited from tensornetwork: numpy backend
 # pylint: disable=invalid-name
 
 import logging
-from typing import Any, Callable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -193,6 +193,9 @@ class NumpyBackend(numpy_backend.NumPyBackend, ExtendedBackend):  # type: ignore
 
     def stack(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return np.stack(a, axis=axis)
+
+    def unstack(self, a: Tensor, axis: int = 0) -> List[Tensor]:
+        return list(np.moveaxis(a, axis, 0))
 
     def concat(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return np.concatenate(a, axis=axis)
@@ -482,6 +485,11 @@ class NumpyBackend(numpy_backend.NumPyBackend, ExtendedBackend):  # type: ignore
     def is_sparse(self, a: Tensor) -> bool:
         return issparse(a)  # type: ignore
 
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        coo = sp.tocoo()
+        dense = np.asarray(dense)
+        return np.sum(coo.data * dense[coo.col, coo.row])
+
     def where(
         self,
         condition: Tensor,
@@ -564,6 +572,7 @@ class NumpyBackend(numpy_backend.NumPyBackend, ExtendedBackend):  # type: ignore
         )
         if isinstance(vectorized_argnums, int):
             vectorized_argnums = (vectorized_argnums,)
+        vectorized_argnums = tuple(sorted(vectorized_argnums))
 
         def wrapper(*args: Any, **kws: Any) -> Tensor:
             results = []

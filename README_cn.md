@@ -154,7 +154,7 @@ pip install tensorcircuit-nightly
 
 [可执行科研 Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html) 是 TensorCircuit-NG 智能体科研技术栈中的“文献到科研产物”层。每篇论文都被整理为包含实现代码、目标图表、后端、规模化策略和验证上下文的可运行、带元数据、可检查的科研资产。
 
-**[浏览可执行科研 Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html)**，或查看 [examples/reproduce_papers](https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers) 中的源代码。更完整的智能体科研工作流请参阅[智能体量子科研文档](https://tensorcircuit-ng.readthedocs.io/en/latest/agentic.html)。
+**[浏览可执行科研 Hub](https://tensorcircuit-ng.readthedocs.io/en/latest/reproduce/index.html)**，或查看 [examples/reproduce_papers](https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers) 中的源代码。这里的复现是一段约 300 行以内的自包含脚本；更重的复现、或需要沉淀可复用组件的，属于下游的 [TenCirLab](https://github.com/tensorcircuit/TenCirLab)。更完整的智能体科研工作流请参阅[智能体量子科研文档](https://tensorcircuit-ng.readthedocs.io/en/latest/agentic.html)。
 
 ## 贡献
 
@@ -168,7 +168,7 @@ pip install tensorcircuit-nightly
 
 * [TensorCircuit: a Quantum Software Framework for the NISQ Era](https://quantum-journal.org/papers/q-2023-02-02-912/) (Quantum 期刊).
 
-* [TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation](https://arxiv.org/abs/2602.14167).
+* [TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation](https://iopscience.iop.org/article/10.1088/2058-9565/aec6d4) (Quantum Science and Technology 期刊).
 
 ### 说明
 
@@ -251,6 +251,18 @@ VQEX 在 MBL 相位识别上的应用见 [教程](https://github.com/tensorcircu
 关于量子软件与智能体的双轴科研编程基准测试，请查看 [ORBIT-Q](https://sxzgroup.github.io/ORBIT-Q/)。在其报告的 framework-axis comparison 中，TensorCircuit-NG 在被评估框架中取得最高的 Agent 解题成功率和最低的科研产物运行时 slowdown。进一步参见[基准代码仓库](https://github.com/sxzgroup/ORBIT-Q)和[配套论文](https://arxiv.org/abs/2607.03105)。
 
 参考论文: https://arxiv.org/abs/2607.03105。
+
+### 扩散流体力学中的纠缠借贷
+
+关于电荷守恒的纠缠借贷的模拟代码和源数据，包括精确固定电荷谱、U(1) 随机线路动力学以及双副本 MPS 演化，见 [项目仓库](https://github.com/sxzgroup/charge_conserving_entanglement_embezzlement)。
+
+参考论文: https://arxiv.org/abs/2609.26362。
+
+### Schmidt 尺度上的纠缠增长与输运
+
+关于随机场 XXZ 动力学中 Schmidt 尺度集中和主 Schmidt 尺度输运的模拟代码和源数据，见 [项目仓库](https://github.com/sxzgroup/schmidt-scales)。
+
+参考论文: https://arxiv.org/abs/2609.06643。
 
 ## 用户
 

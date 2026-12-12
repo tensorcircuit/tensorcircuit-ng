@@ -5,7 +5,7 @@ Backend magic inherited from tensornetwork: pytorch backend
 # pylint: disable=invalid-name
 
 import logging
-from typing import Any, Callable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 from operator import mul
 from functools import reduce, partial
 
@@ -140,9 +140,10 @@ def _qr_torch(
     tensor = torchlib.reshape(tensor, [reduce(mul, left_dims), reduce(mul, right_dims)])
     q, r = torchqr.apply(tensor)
     if non_negative_diagonal:
-        phases = torchlib.sign(torchlib.linalg.diagonal(r))
+        phases = torchlib.sgn(torchlib.linalg.diagonal(r))
+        phases = torchlib.where(phases == 0, torchlib.ones_like(phases), phases)
         q = q * phases
-        r = phases[:, None] * r
+        r = phases.conj()[:, None] * r
     center_dim = q.shape[1]
     q = torchlib.reshape(q, left_dims + [center_dim])
     r = torchlib.reshape(r, [center_dim] + right_dims)
@@ -190,9 +191,10 @@ def _rq_torch(
     tensor = torchlib.reshape(tensor, [reduce(mul, left_dims), reduce(mul, right_dims)])
     q, r = torchqr.apply(tensor.adjoint())
     if non_negative_diagonal:
-        phases = torchlib.sign(torchlib.linalg.diagonal(r))
+        phases = torchlib.sgn(torchlib.linalg.diagonal(r))
+        phases = torchlib.where(phases == 0, torchlib.ones_like(phases), phases)
         q = q * phases
-        r = phases[:, None] * r
+        r = phases.conj()[:, None] * r
     r, q = r.adjoint(), q.adjoint()
     # M=r*q at this point
     center_dim = r.shape[1]
@@ -515,10 +517,13 @@ class PyTorchBackend(pytorch_backend.PyTorchBackend, ExtendedBackend):  # type: 
         return torchlib.zeros_like(a)
 
     def dtype(self, a: Tensor) -> str:
-        return a.dtype.__str__().split(".")[-1]  # type: ignore
+        return str(a.dtype).split(".")[-1]
 
     def stack(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return torchlib.stack(a, dim=axis)
+
+    def unstack(self, a: Tensor, axis: int = 0) -> List[Tensor]:
+        return list(torchlib.unbind(a, dim=axis))
 
     def concat(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return torchlib.cat(a, dim=axis)
@@ -704,6 +709,8 @@ class PyTorchBackend(pytorch_backend.PyTorchBackend, ExtendedBackend):  # type: 
     def scatter(
         self, operand: Tensor, indices: Tensor, updates: Tensor, mode: str = "update"
     ) -> Tensor:
+        if indices.dtype == torchlib.int32:
+            indices = indices.long()
         operand_new = operand.clone()
         index_depth = indices.shape[-1]
         idx_tuple = tuple(indices[..., i] for i in range(index_depth))
@@ -764,6 +771,13 @@ class PyTorchBackend(pytorch_backend.PyTorchBackend, ExtendedBackend):  # type: 
 
     def is_sparse(self, a: Tensor) -> bool:
         return isinstance(a, torchlib.Tensor) and (a.is_sparse or a.is_sparse_csr)
+
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        if sp.sparse_dim() != 2:
+            return self.trace(sp @ dense)
+        coo = sp.to_sparse_coo().coalesce()
+        rows, cols = coo.indices()
+        return torchlib.sum(coo.values() * dense[cols, rows])
 
     def tree_map(self, f: Callable[..., Any], *pytrees: Any) -> Any:
         # torch native tree_map not support multiple pytree args

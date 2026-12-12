@@ -35,4 +35,9 @@ The `Agentic Quantum Research guide <agentic.html>`_ describes the broader workf
 Contribute an artifact
 ----------------------
 
+An artifact here is small: a single self-contained script of roughly under 300 lines that produces its
+target figure. A reproduction that needs substantially more than that, or a reusable component layer to
+stay honest, belongs in `TenCirLab <https://github.com/tensorcircuit/TenCirLab>`_, the downstream
+experimental layer for paper reproductions built on TensorCircuit-NG, rather than in this repository.
+
 To contribute a new entry, choose a paper, follow the conventions in `examples/reproduce_papers <https://github.com/tensorcircuit/tensorcircuit-ng/tree/master/examples/reproduce_papers>`_, document the reproduction strategy in ``meta.yaml``, generate the declared outputs, and open a pull request.

@@ -59,22 +59,22 @@ def generate_double_gate(gates: str) -> None:
         if d1 == "x":
             circuit.H(qubit1)  # type: ignore
         elif d1 == "y":
-            circuit.rx(qubit1, theta=num_to_tensor(-np.pi / 2))  # type: ignore
+            circuit.rx(qubit1, theta=num_to_tensor(np.pi / 2))  # type: ignore
         if d2 == "x":
             circuit.H(qubit2)  # type: ignore
         elif d2 == "y":
-            circuit.rx(qubit2, theta=num_to_tensor(-np.pi / 2))  # type: ignore
+            circuit.rx(qubit2, theta=num_to_tensor(np.pi / 2))  # type: ignore
         circuit.CNOT(qubit1, qubit2)  # type: ignore
         circuit.rz(qubit2, theta=symbol)  # type: ignore
         circuit.CNOT(qubit1, qubit2)  # type: ignore
         if d1 == "x":
             circuit.H(qubit1)  # type: ignore
         elif d1 == "y":
-            circuit.rx(qubit1, theta=num_to_tensor(np.pi / 2))  # type: ignore
+            circuit.rx(qubit1, theta=num_to_tensor(-np.pi / 2))  # type: ignore
         if d2 == "x":
             circuit.H(qubit2)  # type: ignore
         elif d2 == "y":
-            circuit.rx(qubit2, theta=num_to_tensor(np.pi / 2))  # type: ignore
+            circuit.rx(qubit2, theta=num_to_tensor(-np.pi / 2))  # type: ignore
         return circuit
 
     f.__doc__ = """%sgate""" % gates

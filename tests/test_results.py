@@ -470,3 +470,54 @@ def test_readout_expv_map():
     np.testing.assert_allclose(idea_value, mit_value, atol=3 * 1e-2)
     np.testing.assert_allclose(idea_value, mit_value1, atol=3 * 1e-2)
     np.testing.assert_allclose(idea_value, mit_value2, atol=3 * 1e-2)
+
+
+def test_readout_mit_rejects_repeated_measurements():
+    # e.g. a qubit measured twice in a circuit with mid-circuit measurements
+    mit = ReadoutMit(execute=run)
+    with pytest.raises(ValueError, match="more than once"):
+        mit.mapping_preprocess(
+            {"01": 50, "10": 50}, [0], positional_logical_mapping={0: 0, 1: 0}
+        )
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("zero_to_one, one_to_zero", [(2, 10), (1, 18)])
+def test_square_feasible_initial_point(zero_to_one, one_to_zero):
+    calibration = [
+        {"0": 100 - zero_to_one, "1": zero_to_one},
+        {"0": one_to_zero, "1": 100 - one_to_zero},
+    ]
+    mit = ReadoutMit(execute=lambda circuits, shots: calibration)
+    mit.cals_from_system([0], shots=100, method="local")
+    counts_in = {"0": 100 * one_to_zero, "1": 100 * zero_to_one}
+    corrected = mit.apply_correction(counts_in, [0], method="square")
+    np.testing.assert_allclose(
+        [corrected[k] for k in counts_in], list(counts_in.values())
+    )
+
+
+def test_square_ill_conditioned_calibration():
+    mit = ReadoutMit(execute=run)
+    matrix = np.array([[0.500005, 0.499995], [0.499995, 0.500005]])
+    mit.cal_qubits = [0]
+    mit.single_qubit_cals = [matrix]
+    expected = np.array([0.8, 0.2])
+    observed = matrix @ expected
+    corrected = mit.mitigate_probability(observed, method="square")
+    np.testing.assert_allclose(corrected, expected, atol=1e-7)
+    gradient = matrix.T @ (matrix @ corrected - observed)
+    np.testing.assert_allclose(corrected @ (gradient - gradient.min()), 0, atol=1e-12)
+
+
+def test_square_reports_iteration_limit():
+    mit = ReadoutMit(execute=run)
+    calibration = np.array([[0.55, 0.45], [0.45, 0.55]])
+    mit.cal_qubits = [0, 1, 2]
+    mit.single_qubit_cals = [calibration] * 3
+    weights = np.arange(1, 9, dtype=float) ** 2
+    observed = mit.get_matrix() @ (weights / weights.sum())
+    with pytest.warns(RuntimeWarning, match="simplex duality gap"):
+        corrected = mit.mitigate_probability(observed, method="square")
+    np.testing.assert_allclose(corrected.sum(), 1.0)
+    assert np.all(corrected >= 0.0)

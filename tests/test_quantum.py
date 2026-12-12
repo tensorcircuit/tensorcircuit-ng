@@ -9,6 +9,7 @@ from functools import partial
 import numpy as np
 import pytest
 import tensornetwork as tn
+from scipy import sparse as scipy_sparse
 from pytest_lazyfixture import lazy_fixture as lf
 
 thisfile = os.path.abspath(__file__)
@@ -1658,8 +1659,10 @@ def test_PauliStringSum2MVP(backend):
         [3, 3, 0, 0],  # Z0 Z1
         [1, 2, 0, 0],  # X0 Y1
         [0, 2, 2, 3],  # Y1 Y2 Z3
+        [2, 0, 0, 0],  # Y0 shares the X0 flip
+        [1, 0, 3, 0],  # X0 Z2 shares the X0 flip
     ]
-    weights = [0.5, -0.3, 1.2, 0.7, -0.9]
+    weights = [0.5, -0.3, 1.2, 0.7, -0.9, 0.2j, -0.4]
 
     mvp = qu.PauliStringSum2MVP(structures, weights)
     H_dense = qu.PauliStringSum2Dense(structures, weights)
@@ -1692,6 +1695,49 @@ def test_PauliStringSum2MVP(backend):
     psi3 = tc.backend.convert_to_tensor(psi3)
     result_id = mvp_id(psi3)
     np.testing.assert_allclose(result_id, 2.0 * psi3, atol=1e-5)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_Lindblad2PauliStringSum(backend, highp):
+    K = tc.backend
+    h_words, h_weights = [[2, 0], [1, 2], [0, 2], [0, 0]], [0.3, -0.2, 0.4, 1.0]
+    jumps = [
+        ([[0, 0], [1, 2], [2, 1], [3, 3], [1, 2]], [0.1j, 0.2, 0.3j, -0.4, 0.1]),
+        ([[1, 0], [2, 0], [0, 1], [0, 2]], [0.2, 0.2j, 0.3, 0.3j]),
+    ]
+    rho = K.convert_to_tensor(
+        np.arange(16).reshape(4, 4) / 16 + 0.1j, dtype=tc.dtypestr
+    )
+    for hs, hw in [(h_words, h_weights), ([], [])]:
+        structures, weights = qu.Lindblad2PauliStringSum((hs, hw), jumps=jumps)
+        assert len(structures) == len(set(map(tuple, structures)))
+        h = (
+            qu.PauliStringSum2Dense(hs, hw)
+            if hs
+            else K.zeros((4, 4), dtype=tc.dtypestr)
+        )
+        expected = -1j * (h @ rho - rho @ h)
+        for words, coefficients in jumps:
+            c = qu.PauliStringSum2Dense(words, coefficients)
+            cd = K.adjoint(c)
+            expected = expected + c @ rho @ cd - 0.5 * (cd @ c @ rho + rho @ cd @ c)
+        actual = qu.PauliStringSum2MVP(structures, weights)(K.reshape(rho, [-1]))
+        np.testing.assert_allclose(
+            K.numpy(actual), K.numpy(K.reshape(expected, [-1])), atol=1e-12, rtol=0
+        )
+    structures, weights = qu.Lindblad2PauliStringSum(([], []))
+    np.testing.assert_allclose(
+        qu.PauliStringSum2MVP(structures, weights)(rho), K.zeros_like(rho)
+    )
+
+
+def test_Lindblad2PauliStringSum_invalid_inputs(npb):
+    with pytest.raises(ValueError, match="one weight per Pauli string"):
+        qu.Lindblad2PauliStringSum(([[3]], []))
+    with pytest.raises(ValueError, match="one weight per Pauli string"):
+        qu.Lindblad2PauliStringSum(([], []), jumps=[([[1]], [0.5, 1.0])])
+    with pytest.raises(ValueError, match="use codes"):
+        qu.Lindblad2PauliStringSum(([[4]], [1.0]))
 
 
 def test_PauliStringSum2MVP_diagonal_dtype(npb):
@@ -1813,16 +1859,16 @@ def test_fidelity_diagonal_limits(backend, highp):
 def test_fidelity_pure_gradient(backend, double_precision, request):
     if double_precision:
         request.getfixturevalue("highp")
-    k = tc.backend
+    K = tc.backend
     sigma = tc.array_to_tensor(np.diag([1.0, 0.0, 0.0]))
-    theta = k.convert_to_tensor(np.array(0.3, dtype=tc.rdtypestr))
+    theta = K.convert_to_tensor(np.array(0.3, dtype=tc.rdtypestr))
 
     def state(parameter):
-        amplitudes = k.cast(
-            k.stack([k.cos(parameter), k.sin(parameter), parameter * 0]),
+        amplitudes = K.cast(
+            K.stack([K.cos(parameter), K.sin(parameter), parameter * 0]),
             tc.dtypestr,
         )
-        return k.reshape(amplitudes, (3, 1)) @ k.reshape(k.conj(amplitudes), (1, 3))
+        return K.reshape(amplitudes, (3, 1)) @ K.reshape(K.conj(amplitudes), (1, 3))
 
     for swap in (False, True):
 
@@ -1830,10 +1876,10 @@ def test_fidelity_pure_gradient(backend, double_precision, request):
             rho = state(parameter)
             return qu.fidelity(sigma, rho) if swap else qu.fidelity(rho, sigma)
 
-        derivative = k.grad(loss)
-        for evaluate in (derivative, k.jit(derivative)):
+        derivative = K.grad(loss)
+        for evaluate in (derivative, K.jit(derivative)):
             np.testing.assert_allclose(
-                k.numpy(evaluate(theta)),
+                K.numpy(evaluate(theta)),
                 -np.sin(0.6),
                 atol=3e-7 if double_precision else 1e-3,
             )
@@ -1841,18 +1887,18 @@ def test_fidelity_pure_gradient(backend, double_precision, request):
 
 @pytest.mark.parametrize("backend", [lf("jaxb"), lf("tfb"), lf("torchb")])
 def test_fidelity_degenerate_gradient(backend, highp):
-    k = tc.backend
+    K = tc.backend
     sigma = tc.array_to_tensor(np.diag([0.7, 0.3]))
     center = tc.array_to_tensor(np.eye(2) / 2)
     direction = tc.array_to_tensor(np.diag([1.0, -1.0]))
 
     def loss(theta):
-        return qu.fidelity(center + k.cast(theta, tc.dtypestr) * direction, sigma)
+        return qu.fidelity(center + K.cast(theta, tc.dtypestr) * direction, sigma)
 
-    theta = k.convert_to_tensor(np.array(0.0))
-    derivative = k.grad(loss)
-    for evaluate in (derivative, k.jit(derivative)):
-        np.testing.assert_allclose(k.numpy(evaluate(theta)), 0.4, atol=1e-10)
+    theta = K.convert_to_tensor(np.array(0.0))
+    derivative = K.grad(loss)
+    for evaluate in (derivative, K.jit(derivative)):
+        np.testing.assert_allclose(K.numpy(evaluate(theta)), 0.4, atol=1e-10)
 
 
 def test_correlation_selected_bits(npb):
@@ -1891,22 +1937,22 @@ def test_correlation_selected_bits_dynamic_indices(backend):
 
 
 def test_trace_distance_degenerate_hermitian_gradient(jaxb, highp):
-    k = tc.backend
+    K = tc.backend
     rng = np.random.default_rng(51)
     unitary, _ = np.linalg.qr(rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)))
-    reference = k.convert_to_tensor(np.eye(4, dtype=np.complex128) / 4)
+    reference = K.convert_to_tensor(np.eye(4, dtype=np.complex128) / 4)
     eps = 1e-4
 
     def loss(parts):
-        matrix = k.cast(parts[0], "complex128") + 1j * k.cast(parts[1], "complex128")
-        delta = (matrix + k.adjoint(matrix)) / 2
+        matrix = K.cast(parts[0], "complex128") + 1j * K.cast(parts[1], "complex128")
+        delta = (matrix + K.adjoint(matrix)) / 2
         return qu.trace_distance(reference + delta, reference, eps)
 
-    evaluate = k.jit(k.value_and_grad(loss))
+    evaluate = K.jit(K.value_and_grad(loss))
     for eigenvalues in (np.zeros(4), np.array([0.05, 0.05, -0.05, -0.05])):
         delta = (unitary * eigenvalues) @ unitary.conj().T
         value, gradient = evaluate(
-            k.convert_to_tensor(np.stack([delta.real, delta.imag]))
+            K.convert_to_tensor(np.stack([delta.real, delta.imag]))
         )
         weights = eigenvalues / (2 * np.sqrt(eigenvalues**2 + eps))
         expected_gradient = (unitary * weights) @ unitary.conj().T
@@ -1921,18 +1967,18 @@ def test_trace_distance_degenerate_hermitian_gradient(jaxb, highp):
 
 
 def test_renyi_half_power_gradient(jaxb, highp):
-    k = tc.backend
+    K = tc.backend
     rho = np.array([[0.4 + 0.01j, 0.03j], [0.02, 0.6 - 0.01j]])
-    x = k.convert_to_tensor(np.stack([rho.real, rho.imag]))
+    x = K.convert_to_tensor(np.stack([rho.real, rho.imag]))
     for order in (4, 13):
 
         def loss(parts):
-            matrix = k.cast(parts[0], "complex128") + 1j * k.cast(
+            matrix = K.cast(parts[0], "complex128") + 1j * K.cast(
                 parts[1], "complex128"
             )
             return qu.renyi_entropy(matrix, order)
 
-        value, gradient = k.jit(k.value_and_grad(loss))(x)
+        value, gradient = K.jit(K.value_and_grad(loss))(x)
         moment = np.trace(np.linalg.matrix_power(rho, order))
         derivative = (
             order * np.linalg.matrix_power(rho, order - 1).T / ((1 - order) * moment)
@@ -1956,3 +2002,76 @@ def test_count_d2s_preserves_gradient(backend):
         [0.4, 0.0, -0.6, 0.8],
         atol=1e-6,
     )
+
+
+@pytest.mark.parametrize("dtype,entry", [(np.bool_, True), (np.int8, 100)])
+def test_sparse_trace_preserves_matmul_reduction(npb, dtype, entry):
+    sparse = scipy_sparse.coo_matrix([[entry, entry], [0, 0]], dtype=dtype)
+    dense = np.array([[1, 0], [1, 0]], dtype=dtype)
+    for a, b in ((sparse, dense), (dense, sparse)):
+        np.testing.assert_equal(qu.trace_product(a, b), (a @ b).trace())
+
+
+def test_sparse_trace_numpy_matrix(npb):
+    sparse = scipy_sparse.coo_matrix([[1.0, 2.0], [0.0, 3.0]])
+    dense = sparse.T.todense()
+    for a, b in ((sparse, dense), (dense, sparse)):
+        np.testing.assert_allclose(qu.trace_product(a, b), 14.0)
+
+
+def test_sparse_dense_trace_jax_layouts(jaxb):
+    from jax.experimental import sparse
+
+    K = tc.backend
+    a = K.convert_to_tensor([[1.0, 2.0], [3.0, 4.0]])
+    b = K.convert_to_tensor([[2.0, 1.0], [3.0, 4.0]])
+    for matrix in (
+        sparse.COO.fromdense(a),
+        sparse.CSR.fromdense(a),
+        sparse.CSC.fromdense(a),
+        sparse.BCSR.fromdense(a),
+        sparse.BCOO.fromdense(a, nse=6),
+        sparse.BCOO.fromdense(a, n_batch=1),
+        sparse.BCOO.fromdense(a, n_dense=1),
+    ):
+
+        def trace(dense):
+            return qu.trace_product(matrix, dense)
+
+        np.testing.assert_allclose(qu.trace_product(b, matrix), 27.0)
+        value, grad = K.jit(K.value_and_grad(trace))(b)
+        np.testing.assert_allclose(value, 27.0)
+        np.testing.assert_allclose(grad, np.asarray(a).T)
+
+    empty = sparse.BCOO(
+        (K.zeros([1], dtype="float32"), K.convert_to_tensor([[0, 2]], dtype="int32")),
+        shape=(0, 2),
+    )
+    np.testing.assert_equal(
+        float(qu.trace_product(empty, K.zeros([2, 0], dtype="float32"))), 0.0
+    )
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_sparse_dense_trace_rectangular_duplicates(backend):
+    K = tc.backend
+    indices = K.convert_to_tensor([[0, 1], [0, 1], [1, 2]], dtype="int64")
+    values = K.convert_to_tensor([1 + 2j, -1j, 3j], dtype="complex64")
+    sparse_matrix = K.coo_sparse_matrix(indices, values, (2, 3))
+    dense = K.convert_to_tensor([[0, 0], [2, 0], [0, 4]], dtype="float32")
+    for args in ((sparse_matrix, dense), (dense, sparse_matrix)):
+        result = qu.trace_product(*args)
+        assert K.dtype(result) == "complex64"
+        np.testing.assert_allclose(K.numpy(result), 2 + 14j)
+
+
+def test_sparse_dense_trace_csr_empty_rows(torchb):
+    K = tc.backend
+    values = K.convert_to_tensor([2.0, -1.0]).requires_grad_()
+    matrix = K.csr_sparse_matrix([0, 0, 2, 2], [0, 1], values, (3, 2))
+    dense = K.convert_to_tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]).requires_grad_()
+    result = qu.trace_product(dense, matrix)
+    result.backward()
+    np.testing.assert_allclose(K.numpy(result), -1.0)
+    np.testing.assert_array_equal(K.numpy(dense.grad), [[0, 2, 0], [0, -1, 0]])
+    np.testing.assert_array_equal(K.numpy(values.grad), [2, 5])

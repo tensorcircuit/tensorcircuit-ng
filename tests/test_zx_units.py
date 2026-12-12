@@ -50,7 +50,6 @@ from tensorcircuit.zx.converter import (
     mx,
     my,
     _y_gate,
-    _h_xy,
     circuit_to_zx,
 )
 
@@ -280,7 +279,6 @@ def test_converter_missing_gates():
     mx(b, 0, p=0.01)
     my(b, 0, p=0.01)
     _y_gate(b, 0)
-    _h_xy(b, 0)
 
     num_vertices_before = b.num_vertices()
     num_edges_before = b.num_edges()
@@ -332,7 +330,6 @@ def test_converter_dispatch_more():
     c._qir.append({"name": "SQRT_Y", "index": [0]})
     c._qir.append({"name": "SQRT_Y_DAG", "index": [0]})
     c._qir.append({"name": "SQRT_Z", "index": [0]})
-    c._qir.append({"name": "H_XY", "index": [0]})
     c._qir.append({"name": "H_YZ", "index": [0]})
     c._qir.append({"name": "H_XZ", "index": [0]})
     c._qir.append({"name": "R_X", "index": [0], "parameters": {"theta": 0.1}})
@@ -350,6 +347,9 @@ def test_converter_dispatch_more():
 
     g = circuit_to_zx(c)
     assert g is not None
+
+    stc = StabilizerTCircuit.from_stim_str("H 0\nH_XY 0\nMY 0")
+    np.testing.assert_array_equal(stc.sample_measurements(shots=1), [[0]])
 
 
 def test_stabilizertcircuit_from_stim_more():
@@ -513,3 +513,19 @@ def test_scalar_graph_combined_unit_phases(jaxb, precision):
     params = jnp.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=jnp.uint8)
     expected = np.exp(1j * np.pi / 4 * np.array([1, 7, 3, 13]))
     np.testing.assert_allclose(evaluate(compiled, params), expected, atol=1e-6)
+
+
+def test_circuit_to_zx_instruction_order():
+    def signature(built):
+        g = built.graph
+        return sorted(g.edges()), [
+            (v, g.type(v), g.row(v)) for v in sorted(g.vertices())
+        ]
+
+    c = tc.Circuit(1)
+    c.h(0)
+    c.measure_instruction(0)
+    c.x(0)
+    c.measure_instruction(0)
+    expected = signature(circuit_to_zx(StabilizerTCircuit.from_circuit(c)))
+    assert signature(circuit_to_zx(c)) == expected
