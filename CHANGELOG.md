@@ -18,6 +18,8 @@
 
 ### Fixed
 
+- Normalize ZX scalar powers of two during multiplication to prevent overflow in large-circuit probabilities and sampling.
+
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
 
 - `xygate`, `yxgate`, `yzgate` and `zygate` in `tensorcircuit.applications.layers` (and their layers) now rotate by exp(-iθP/2) like the other two-qubit Pauli gates; they used the opposite angle.
