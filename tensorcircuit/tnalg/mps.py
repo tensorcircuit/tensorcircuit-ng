@@ -735,6 +735,11 @@ def as_mps(
     }
 
 
+def _block_buffer_dtype(*buffers: Any) -> Any:
+    """Promote all block buckets so the scan carry has a fixed dtype."""
+    return jnp.result_type(*jax.tree_util.tree_leaves(buffers))
+
+
 def _stack_block_sites(buffers: Any, sites: Sequence[int]) -> Tuple[Array, ...]:
     """Stack corresponding blocks after unpacking each site once."""
     return tuple(jnp.stack(blocks) for blocks in zip(*(buffers[s] for s in sites)))
@@ -766,7 +771,7 @@ def _symmetric_overlap(left: MPSState, right: MPSState) -> Array:
     Contract the charge-diagonal overlap environment without densification.
     """
     assert left.spec.site_layouts is not None
-    dtype = jnp.result_type(left.buffers[0][0], right.buffers[0][0])
+    dtype = _block_buffer_dtype(left.buffers, right.buffers)
     environment: Tuple[Array, ...] = (jnp.ones((1, 1), dtype=dtype),)
     runs: list[tuple[Any, Any, list[int]]] = []
     for site, layout in enumerate(left.spec.site_layouts):

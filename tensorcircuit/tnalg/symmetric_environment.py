@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 
 from .layout import MPOSpec, MPSSpec
-from .mps import _stack_block_sites
+from .mps import _block_buffer_dtype, _stack_block_sites
 from .symmetry import SectorIndex
 from .block_ops import BlockContraction, Metadata, align_blocks, prepare_contraction
 from .environment import EnvironmentState
@@ -672,7 +672,7 @@ def _mpo_expectation_step(plans: Any, target_meta: Metadata) -> Any:
                 third.output,
                 val,
                 target_meta,
-                jnp.result_type(mps_site[0], mpo_site[0]),
+                jnp.result_type(*carry, mps_site[0], mpo_site[0]),
             ),
             None,
         )
@@ -701,7 +701,7 @@ def mpo_expectation(
     :rtype: Array
     """
     assert mps_spec.site_layouts is not None and mpo_spec.site_layouts is not None
-    dtype = jnp.result_type(mps_buffers[0][0], mpo_buffers[0][0])
+    dtype = _block_buffer_dtype(mps_buffers, mpo_buffers)
     blocks = mpo_left_boundary(mps_spec, mpo_spec, dtype).blocks
     runs: list[tuple[Any, Any, Any, list[int]]] = []
     for site in range(mps_spec.nsites):
@@ -771,7 +771,7 @@ def mpo_second_moment(
     :rtype: Array
     """
     assert mps_spec.site_layouts is not None and mpo_spec.site_layouts is not None
-    dtype = jnp.result_type(mps_buffers[0][0], mpo_buffers[0][0])
+    dtype = _block_buffer_dtype(mps_buffers, mpo_buffers)
     metadata: Metadata = (((0, 0, 0, 0),), ((1, 1, 1, 1),))
     values: Tuple[Array, ...] = (jnp.ones((1, 1, 1, 1), dtype=dtype),)
     runs: list[tuple[Any, Tuple[BlockContraction, ...], list[int]]] = []

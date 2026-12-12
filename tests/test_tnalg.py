@@ -2562,6 +2562,25 @@ def test_uniform_z2_observables_match_dense(jaxb, highp):
     )
 
 
+def test_symmetric_scan_promotes_real_boundaries(jaxb):
+    tnalg = tc.tnalg
+    spec = tnalg.MPSSpec.z2(nsites=6, chi=4)
+    state, _ = tnalg.product_state((0,) * 6, spec=spec, dtype=jnp.float32)
+    sites = list(state.buffers)
+    for site in (2, 3):
+        sites[site] = tuple(1j * block for block in sites[site])
+    rotated = _with_buffers(spec, tuple(sites))
+    _, build = tnalg.compile_mpo(
+        np.eye(6, dtype=int),
+        spec.physical_indices,
+        operator_table=np.stack([np.eye(2), np.diag([1.0, -1.0])]),
+    )
+    mpo = build(jnp.ones(6))
+    np.testing.assert_allclose(tnalg.overlap(state, rotated), -1.0, atol=1e-6)
+    np.testing.assert_allclose(tnalg.expectation(rotated, mpo), 6.0, atol=1e-6)
+    np.testing.assert_allclose(jax.jit(tnalg.variance)(rotated, mpo), 0.0, atol=1e-6)
+
+
 def _phase_aligned(candidate, reference):
     return candidate * np.exp(-1j * np.angle(np.vdot(reference, candidate)))
 
