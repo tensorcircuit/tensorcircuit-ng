@@ -9,7 +9,11 @@ When tasked with reviewing or auditing a TensorCircuit-NG (TC-NG) codebase, you 
 ### 1. Audit Scope & Report-First Workflow
 - **Default Scope**: Unless otherwise specified, the review focuses strictly on the combined output of `git diff` and `git diff --cached`. 
 - **Required Skill Pairing**: During code-diff reviews, explicitly use the `sanity-checker` skill on the changed diff portions. Keep this pass diff-scoped unless the USER asks for a full-codebase sanity audit.
-- **Report Format**: Generate a structured Review Report. Highlight **only** problems, smells, and issues categorized by severity (e.g., Critical, Warning, Optimization). **Do not** provide a report on the "good parts" or correct code; maintain extreme focus on what needs fixing.
+- **Report Format**: the two review situations below want different reports. Decide which one you are in before writing anything.
+    - **Reviewing the USER's own work in progress** — a diff in the local tree (`git diff`, `git diff --cached`), their own branch or worktree, code they just wrote. They know what it does and why; summarising it back wastes their attention. Report **only** problems, smells and issues, categorized by severity (e.g., Critical, Warning, Optimization). Do not report the "good parts" or restate intentions; maintain extreme focus on what needs fixing.
+    - **Reviewing a contributor's pull request, or any branch the USER has not written or read** — a PR head fetched from a forked remote, a patch someone sent, a branch handed over for review. They have not seen this code and cannot judge a bare issue list. Open with a short account of the change: what problem it set out to solve, how it solves it, whether that is reasonable, how large the change is, what trade-offs it makes, and whether it is worth merging. Then list the issues, each marked as one of **must fix** (wrong or clearly a loss if merged) or **follow up** (worth doing, does not block). List only what has to change: something examined and found fine is not reported, and neither is a point the author never raised.
+- **Size of the change**: always state it in the external-review case, before the issue list — files touched, lines added and removed, which layer it moves in (backends, hot paths, whether a public interface changes, whether it duplicates or forks an existing implementation). One line for a small PR ("6 files, +82/−57, all in the JAX branch of `svd.py`, no public interface change"); a per-module list when it is large.
+- **Audience**: the account above is written for the USER, not for the author. When the review turns into a comment or review posted on a PR, send only what the author must change — do not paste the change summary, the trade-off discussion or the severity grading into the public thread.
 - **Minimal Perturbation**: Propose fixes that make the **absolute minimum architectural changes** required to resolve the issue while preserving the author's original design intent.
 - **Empirical Verification**: If you are unsure about a specific behavior, performance bottleneck, or backend compatibility issue, you MAY write small, temporary demo scripts (e.g., `review_demo_*.py`) to gather evidence. These scripts must be used strictly for information gathering and MUST be deleted immediately after the review report is generated.
 - **No Immediate Edits**: You MUST NOT modify any files in the codebase until the USER has reviewed and explicitly approved the report. Your first response must be the report only. The review process itself must leave the codebase in its original state.
@@ -32,6 +36,11 @@ When tasked with reviewing or auditing a TensorCircuit-NG (TC-NG) codebase, you 
 - **Native Operations**: Prefer backend-native tensor operators over falling back to Numpy lists/arrays where applicable.
 - **Scan for Depth**: Use `tc.backend.scan` for deep, repetitive circuit structures.
 - **Avoid Side Effects**: No global state mutations within potentially JIT-ed regions.
+- **Weighing Performance PRs** (guidelines, not hard rules; judge each PR as a whole):
+    - The main path is the JIT-compiled steady state, so measure that first; a warm eager run is not it. Also measure eager and compile time: a clear eager regression is a warning sign.
+    - Weigh the main-path gain against maintainability. Little change in the JIT steady state together with a real maintainability cost leans toward not merging. With no maintainability cost (e.g., a one-line fix), a shorter compile time or a much faster eager path can still be worth merging.
+    - Be wary of speedups bought with caches or a second implementation path (e.g., static precompute plus dynamic fallback). Each adds maintenance burden and needs a clear main-path gain.
+- **No Internal vmap**: Do not accept batching over user-level inputs inside the library (an internal `vmap`) when the function already supports an outer `vmap` by the user with similar performance. Batching inside trades memory for time on the user's behalf; leaving the `vmap` outside lets users choose that trade-off.
 
 ### 5. Code Quality & Static Analysis
 - **Programming Paradigms**: Avoid over-defensive programming; trust internal invariants where reasonable. Use `try...except` sparingly and never use broad catch-all blocks like `except Exception:`. Fail fast and expose problems early rather than masking them with silent failures or broad error handling.
@@ -49,7 +58,7 @@ When tasked with reviewing or auditing a TensorCircuit-NG (TC-NG) codebase, you 
 ### 7. Review Workflow
 1. **Audit**: Run `git diff` and `git diff --cached`. Identify violations in the changes, including the required diff-scoped `sanity-checker` skill pass.
 2. **Empirical Check (Optional)**: Write temporary `review_demo_*.py` scripts to confirm any suspected issues or test fixes.
-3. **Report**: Present the findings (Issues/Problems only). Include evidence from empirical checks if applicable.
+3. **Report**: Present the findings in the format §1 sets for the situation: issues only for the USER's own work; the change account, its size, then graded issues for a contributor's PR. Include evidence from empirical checks if applicable.
 4. **Cleanup**: Immediately delete all `review_demo_*.py` scripts after generating the report.
 5. **Wait**: Wait for USER approval.
 6. **Refactor**: Only after approval, apply the literal minimum footprint fixes required.

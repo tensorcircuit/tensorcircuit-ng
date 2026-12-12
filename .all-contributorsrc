@@ -451,6 +451,27 @@
       "contributions": [
         "example"
       ]
+    },
+    {
+      "login": "KainanP",
+      "name": "KainanP",
+      "avatar_url": "https://avatars.githubusercontent.com/u/75652099?v=4",
+      "profile": "https://github.com/KainanP",
+      "contributions": [
+        "code",
+        "test"
+      ]
+    },
+    {
+      "login": "3edc2wsx1qaz",
+      "name": "3edc2wsx1qaz",
+      "avatar_url": "https://avatars.githubusercontent.com/u/54616950?v=4",
+      "profile": "https://github.com/3edc2wsx1qaz",
+      "contributions": [
+        "code",
+        "test",
+        "doc"
+      ]
     }
   ],
   "contributorsPerLine": 6,

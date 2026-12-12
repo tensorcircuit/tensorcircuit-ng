@@ -5,7 +5,7 @@ Backend magic inherited from tensornetwork: pytorch backend
 # pylint: disable=invalid-name
 
 import logging
-from typing import Any, Callable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 from operator import mul
 from functools import reduce, partial
 
@@ -517,10 +517,13 @@ class PyTorchBackend(pytorch_backend.PyTorchBackend, ExtendedBackend):  # type: 
         return torchlib.zeros_like(a)
 
     def dtype(self, a: Tensor) -> str:
-        return a.dtype.__str__().split(".")[-1]  # type: ignore
+        return str(a.dtype).split(".")[-1]
 
     def stack(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return torchlib.stack(a, dim=axis)
+
+    def unstack(self, a: Tensor, axis: int = 0) -> List[Tensor]:
+        return list(torchlib.unbind(a, dim=axis))
 
     def concat(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return torchlib.cat(a, dim=axis)
@@ -768,6 +771,13 @@ class PyTorchBackend(pytorch_backend.PyTorchBackend, ExtendedBackend):  # type: 
 
     def is_sparse(self, a: Tensor) -> bool:
         return isinstance(a, torchlib.Tensor) and (a.is_sparse or a.is_sparse_csr)
+
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        if sp.sparse_dim() != 2:
+            return self.trace(sp @ dense)
+        coo = sp.to_sparse_coo().coalesce()
+        rows, cols = coo.indices()
+        return torchlib.sum(coo.values() * dense[cols, rows])
 
     def tree_map(self, f: Callable[..., Any], *pytrees: Any) -> Any:
         # torch native tree_map not support multiple pytree args

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Added
+
+- Add `tc.backends.register_backend` to register external backends and their tensor modules without mutating internal registries.
+
+- Add the backend method `sparse_dense_trace` for the trace of a sparse matrix times a dense matrix.
+
+- Add backend methods `unstack` and `unstack_scalars`; splitting parameters once with `unstack_scalars` instead of indexing them at every gate can accelerate JAX jit compilation.
+
+### Changed
+
+- `tc.cite()` and the docs now cite the published TensorCircuit-NG whitepaper, Quantum Sci. Technol. 11, 0450h4 (2026).
+
+- Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
+
+### Fixed
+
+- Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
+
+- `xygate`, `yxgate`, `yzgate` and `zygate` in `tensorcircuit.applications.layers` (and their layers) now rotate by exp(-iθP/2) like the other two-qubit Pauli gates; they used the opposite angle.
+
+## v1.11.0
+
 ### Changed
 
 - **Migration:** cloud `set_token` keeps tokens in the current process unless `cached=True`. Tokens are looked up from `set_token`, then `TC_TOKEN_<PROVIDER>`, then the auth file; the generic `TC_TOKEN` is no longer read.
@@ -26,11 +48,17 @@
 
 ### Added
 
+- Add `DMCircuit2.apply_superoperator` to apply a channel given as a superoperator.
+
+- Add `tc.timeevol.mesolve` for differentiable Lindblad evolution of dense density matrices on JAX with diffrax, including Hermitian `LinearOperator` Hamiltonians and user-defined vectorized generators through `mode="raw"`. Add `tc.quantum.Lindblad2PauliStringSum` to translate Pauli Hamiltonians and jumps, each represented as `(structures, weights)`, for use with `PauliStringSum2MVP`. The diffrax ODE solvers also accept `dtmax` to bound the internal step size and `jump_ts` for known discontinuities.
+
 - Add `delay_instruction(*index, duration, unit="ns")` for idling qubits, stored in nanoseconds, with no effect on simulation. `to_qiskit` and `from_qiskit` convert it from and to the qiskit `Delay` in SI units; a `Delay` in `dt` is skipped with a warning. `to_openqasm` raises on delays, since OpenQASM 2 cannot hold their unit. The `lqcloud` provider sends it as the native `delay`, and `properties_to_target` supports it.
 
 - `to_qir(enable_instruction=True)` returns the gates and instructions in time order, which `from_qir`, `append_from_qir` and `qir2qiskit` accept.
 
 - Add the LQCloud (逻辑比特) cloud provider `lqcloud`, compiling circuits locally to native gates, with native batch submission and `batch_expectation_ps`; install the `lqcloud` SDK separately.
+
+- Add the Qboson (玻色量子) cloud provider `qboson`, running Ising problems `source=J` or `source={"J": J, "h": h}` on the coherent Ising machine `qboson::cim` and returning low energy spin configurations as bitstrings; install the `kaiwu` SDK separately.
 
 - Add noise aware layout by default for the `lqcloud` provider and `batch_expectation_ps`, via `compiler.qiskit_compiler.properties_to_target` and `DefaultCompiler(properties=...)`; qubits and couplers of unknown errors are not used.
 
@@ -68,6 +96,14 @@
 
 ### Fixed
 
+- `PyTorchBackend.dtype` spells the dtype via `str(a.dtype)` instead of `a.dtype.__str__()`, so reading the backend dtype no longer graph-breaks `torch.compile` rounds.
+
+- Depolarizing and thermal relaxation channels work under jit and autodiff with tensor parameters.
+
+- `thermalrelaxationchannel(..., "ByChoi")` keeps small nonzero excited-state populations.
+
+- `DMCircuit2` channels on negative qubit indices act correctly.
+
 - QR/RQ gradients are no longer suppressed when a diagonal entry of R is below the regularization threshold, which also fixes affected MPS gradients. The threshold is now `1e-6` in single precision and stays `1e-8` in double precision.
 
 - `qem.rc_circuit` keeps measurement instructions, and its circuits export to qiskit >= 1.0.
@@ -85,6 +121,8 @@
 - `Circuit.from_qiskit` binds parameter expressions of named `Parameter`s, e.g. `rz(2 * a + 0.3)`, which raised `AttributeError`, also on qiskit 2.
 
 - `Circuit.detector_probabilities` and detector sampling with `allow_state=True` keep the `inputs` state when the circuit has mid-circuit or repeated measurements, resets, noise or readout flips.
+
+- The `local` cloud provider returns counts from mid-circuit measurements on qubit `Circuit` inputs, including resets and readout flips. Unwritten classical bits are zero, repeated writes use the last result, and batch submissions honor per-circuit shot counts.
 
 - `Circuit.to_json` / `from_json` keep noise channels, diagonal and custom-named gates, measure / reset / barrier instructions and the circuit size; the JSON layout changes accordingly.
 

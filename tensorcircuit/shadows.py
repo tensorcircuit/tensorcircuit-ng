@@ -162,8 +162,11 @@ def global_shadow_state(
     pauli_strings: Optional[Tensor] = None,
     sub: Optional[Sequence[int]] = None,
 ) -> Tensor:
-    r"""To generate the global shadow state from local snapshot states or snapshots and pauli strings.
-    This is the recommended implementation as it typically offers the best performance
+    """
+    Generate the global shadow state from local snapshot states or snapshots and Pauli strings.
+
+    The result always uses the complex dtype configured by ``tc.set_dtype``,
+    including when the local snapshot matrices are real.
 
     :param snapshots: shape = (ns, repeat, nq, 2, 2) or (ns, repeat, nq)
     :type: Tensor
@@ -190,17 +193,31 @@ def global_shadow_state(
             lss_states = snapshots  # (ns, repeat, nq, 2, 2)
 
     nq = lss_states.shape[2]
+    flat = backend.reshape(lss_states, (-1, nq, 2, 2))
+    flat = backend.cast(flat, dtypestr)
+    if nq == 1:
+        return backend.reshape(backend.mean(flat, axis=(0,)), (2, 2))
 
-    def tensor_prod(dms: Tensor) -> Tensor:
-        res = backend.gather1d(dms, 0)
-        for i in range(1, nq):
-            res = backend.kron(res, backend.gather1d(dms, i))
-        return res
+    def half_prod(dms: Tensor) -> Tensor:
+        acc = backend.reshape(dms[:, 0], (-1, 2, 2))
+        for i in range(1, backend.shape_tuple(dms)[1]):
+            acc = backend.reshape(
+                acc[:, :, None, :, None] * dms[:, i, None, :, None, :],
+                (-1, 2 ** (i + 1), 2 ** (i + 1)),
+            )
+        return backend.reshape(acc, (-1, 4 ** backend.shape_tuple(dms)[1]))
 
-    v = backend.vmap(tensor_prod, vectorized_argnums=0)
-    vv = backend.vmap(v, vectorized_argnums=0)
-    gss_states = vv(lss_states)
-    return backend.mean(gss_states, axis=(0, 1))
+    mid = nq // 2
+    dl, dr = 1 << mid, 1 << (nq - mid)
+    left = half_prod(flat[:, :mid])
+    right = half_prod(flat[:, mid:])
+    combined = backend.matmul(backend.transpose(left), right) / backend.cast(
+        backend.shape_tensor(flat)[0], dtypestr
+    )
+    return backend.reshape(
+        backend.transpose(backend.reshape(combined, (dl, dl, dr, dr)), (0, 2, 1, 3)),
+        (dl * dr, dl * dr),
+    )
 
 
 def expectation_ps_shadow(

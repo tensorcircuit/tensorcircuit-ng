@@ -10,19 +10,12 @@ from ..cons import backend, dtypestr
 from ..gates import Gate
 from ..quantum import QuOperator
 from ..backends import get_backend
+from ..backends.backend_factory import _MODULE2BACKEND as module2backend
 
 logger = logging.getLogger(__name__)
 
 Tensor = Any
 Array = Any
-
-module2backend = {
-    "tensorflow": "tensorflow",
-    "numpy": "numpy",
-    "jaxlib": "jax",
-    "torch": "pytorch",
-    "jax": "jax",
-}
 
 
 def which_backend(a: Tensor, return_backend: bool = True) -> Any:

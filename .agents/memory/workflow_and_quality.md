@@ -26,6 +26,7 @@ Use this file for public-feature integration, examples, tests, and validation de
 
 ## Paper reproduction gallery
 
+- A reproduction here is one self-contained `main.py` of roughly under 300 lines that produces its target figure. Heavier reproductions, or ones that would grow a reusable component layer, go to TenCirLab (`tensorcircuit/TenCirLab`) instead of being pasted here.
 - `docs/source/public/reproduce/` is generated output, never hand-edited. Rerun `python generate_gallery.py` from `docs/source` after touching any `meta.yaml` under `examples/reproduce_papers`, and commit the result; `html_extra_path = ["public"]` publishes it verbatim.
 - `meta.yaml` is the sole data source for that gallery, so its `tags` and `tc_features` must come from `examples/reproduce_papers/taxonomy.yaml`. The generator fails fast on unknown vocabulary, undeclared figures, untracked outputs, or repository-root paths rather than guessing.
 - Claim a `tc_features` entry only when the corresponding API appears in the script; a reproduction that only uses `tc.backend.*` array operations is `backend-api` and nothing more.

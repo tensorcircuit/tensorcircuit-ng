@@ -12,6 +12,7 @@ When tasked with reproducing an arXiv paper using TensorCircuit-NG, you act as a
 - **Result Alignment Goal**: The final goal is to ensure the reproduced results (even if scaled down) qualitatively and quantitatively align with the trends and values in the manuscript.
 
 ### 2. Standardized Workspace Initialization
+- **Scope Check**: This skill produces a small, self-contained reproduction: `main.py` of roughly under 300 lines that produces the target figure. If the paper needs substantially more than that, a component layer, or several modules to stay honest, it does not belong in `examples/reproduce_papers/`. Say so and point the user to [TenCirLab](https://github.com/tensorcircuit/TenCirLab), the downstream experimental layer for paper reproductions on top of TensorCircuit-NG, where the paper-specific code stays thin on a reusable component layer; do not paste a long script into this repository instead.
 - **Create Directories**: Strictly follow the repository's folder structure convention. Create a new directory named `examples/reproduce_papers/<YYYY>_<keywords>/` (e.g., `examples/reproduce_papers/2022_dmrg_circuit/`).
 - **Create Output Folder**: Inside the new directory, create an `outputs/` subfolder for all generated data and figures.
 - **Generate `meta.yaml`**: Create a `meta.yaml` file in the main folder using this exact template, filling in the extracted paper details:
@@ -88,6 +89,7 @@ rules or the gallery build fails fast on your entry:
   - Import `tensorcircuit` as the main framework and set the high-performance backend (e.g., `import tensorcircuit as tc; tc.set_backend("jax")`).
   - **Programming Paradigms**: Avoid over-defensive programming; trust internal invariants where reasonable. Use `try...except` sparingly and never use broad catch-all blocks like `except Exception:`. Fail fast and expose problems early rather than masking them with silent failures or broad error handling.
   - Write the mathematical models, quantum circuits, or tensor network operations (like MPS/DMRG contractions).
+  - Keep `main.py` focused on running the reproduction. Put any standalone checks or validation of the results in a separate `verify.py` next to it, not inside `main.py`.
   - Save all generated plots (using `matplotlib`) directly to the `outputs/` directory (e.g., `outputs/result.png`).
   - Robust Output Paths: The script MUST NOT rely on the terminal's current working directory (CWD) for saving files. You must use pathlib or os.path relative to the script's location (__file__) to dynamically resolve the outputs/ directory.
 

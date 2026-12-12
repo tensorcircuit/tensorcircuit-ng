@@ -38,6 +38,14 @@ def test_vmap_np():
     assert tc.backend.numpy(r)[0, 0] == 3.0
 
 
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_vmap_reordered_arguments(backend):
+    K = tc.backend
+    f = K.vmap(lambda x, y: x - 2 * y, vectorized_argnums=(1, 0))
+    result = f(K.convert_to_tensor([1.0, 2.0]), K.convert_to_tensor([4.0, 8.0]))
+    np.testing.assert_allclose(K.numpy(result), [-7, -14])
+
+
 def test_vmap_jax(jaxb):
     r = universal_vmap()
     assert r.shape == (20, 1)
@@ -152,6 +160,57 @@ def test_flip(backend):
         tc.backend.flip(tc.backend.convert_to_tensor(a), (-11,))
     with pytest.raises(ValueError):
         tc.backend.flip(tc.backend.convert_to_tensor(a), (0, -10))
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_unstack(backend):
+    a = np.arange(24, dtype=np.float32).reshape([2, 3, 4])
+    parts = tc.backend.unstack(tc.backend.convert_to_tensor(a), axis=1)
+    assert len(parts) == 3
+    for i, part in enumerate(parts):
+        np.testing.assert_allclose(tc.backend.numpy(part), a[:, i])
+    thetas = tc.backend.unstack_scalars(tc.backend.convert_to_tensor(a))
+    assert thetas.shape == a.shape
+    np.testing.assert_allclose(tc.backend.numpy(thetas[1, 2, 3]), a[1, 2, 3])
+    np.testing.assert_allclose(tc.backend.stack(list(thetas[1, 2])), a[1, 2])
+    np.testing.assert_allclose(tc.backend.stack(list(thetas[:, 1, 2])), a[:, 1, 2])
+    assert len(tc.backend.unstack_scalars(tc.backend.convert_to_tensor(a[0, 0]))) == 4
+
+
+def test_jax_unstack_without_native_support(jaxb, monkeypatch):
+    import jax.numpy as jnp
+
+    monkeypatch.delattr(jnp, "unstack", raising=False)
+    a = np.arange(6, dtype=np.float32).reshape(2, 3)
+    parts = tc.backend.jit(lambda x: tc.backend.unstack(x, axis=-1))(jnp.asarray(a))
+    np.testing.assert_allclose(parts, a.T)
+
+
+@pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_unstack_scalars_grad(backend):
+    def f(params):
+        thetas = tc.backend.unstack_scalars(params)
+        c = tc.Circuit(2)
+        c.rx(0, theta=thetas[0, 1])
+        row = thetas[1]
+        c.rzz(0, 1, theta=row[0])
+        c.rx(1, theta=row[1])
+        return tc.backend.real(c.expectation_ps(z=[0]) + c.expectation_ps(y=[1]))
+
+    def f_ref(params):
+        c = tc.Circuit(2)
+        c.rx(0, theta=params[0, 1])
+        c.rzz(0, 1, theta=params[1, 0])
+        c.rx(1, theta=params[1, 1])
+        return tc.backend.real(c.expectation_ps(z=[0]) + c.expectation_ps(y=[1]))
+
+    params = tc.backend.convert_to_tensor(
+        np.array([[0.1, 0.2], [0.3, 0.4]], dtype=np.float32)
+    )
+    v, g = tc.backend.jit(tc.backend.value_and_grad(f))(params)
+    v_ref, g_ref = tc.backend.value_and_grad(f_ref)(params)
+    np.testing.assert_allclose(v, v_ref, atol=1e-5)
+    np.testing.assert_allclose(g, g_ref, atol=1e-5)
 
 
 def test_sparse_numpy_requires_grad(torchb):
@@ -832,6 +891,23 @@ def test_backend_methods_2(backend):
     assert tc.backend.dtype(z) == "float32"
     o = tc.backend.ones_like(tc.backend.zeros([2, 2]), dtype="complex64")
     assert tc.backend.dtype(o) == "complex64"
+
+
+@pytest.mark.parametrize("backend", [lf("torchb")])
+def test_backend_dtype_compiled_round(backend):
+    import torch
+
+    def ones_like_round(a):
+        return torch.ones_like(a, dtype=getattr(torch, tc.backend.dtype(a)))
+
+    compiled = torch.compile(
+        ones_like_round, fullgraph=True, dynamic=False, backend="eager"
+    )
+    for dtype_name in ("complex64", "complex128", "float32"):
+        a = torch.ones(3, dtype=getattr(torch, dtype_name))
+        out = compiled(a)
+        assert out.dtype == a.dtype
+        np.testing.assert_allclose(tc.backend.numpy(out), np.ones(3))
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
@@ -1624,6 +1700,36 @@ def test_qr_wide_ad(backend, highp):
     np.testing.assert_allclose(float(grad_ad), grad_num, atol=1e-5)
 
 
+def test_torchqr_vmap(torchb):
+    import torch
+    from tensorcircuit.backends.pytorch_ops import torchqr
+
+    inputs = torch.randn(6, 4, 4, dtype=torch.complex64)
+    q, r = torch.func.vmap(torchqr.apply)(inputs)
+    assert q.shape == (6, 4, 4)
+    assert r.shape == (6, 4, 4)
+    assert torch.allclose(q @ r, inputs, atol=1e-4)
+
+
+def test_torchqr_vmap_grad_matches_eager(torchb):
+    import torch
+    from tensorcircuit.backends.pytorch_ops import torchqr
+
+    inputs = torch.randn(3, 4, 4, dtype=torch.complex64)
+
+    def loss(a):
+        q, r = torchqr.apply(a)
+        return (q @ r).abs().sum()
+
+    g_batch = torch.func.vmap(torch.func.grad(loss))(inputs)
+    assert g_batch.shape == (3, 4, 4)
+    assert torch.isfinite(g_batch.real).all()
+    for i in range(inputs.shape[0]):
+        a = inputs[i].clone().requires_grad_(True)
+        loss(a).backward()
+        assert torch.allclose(g_batch[i], a.grad, atol=1e-4)
+
+
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
 def test_sparse_methods(backend):
     values = tc.backend.convert_to_tensor(np.array([1.0, 2.0]))
@@ -2289,3 +2395,139 @@ def test_gather_vmap_grad(backend):
     paired = tc.backend.vmap(select, vectorized_argnums=(0, 1))
     result = tc.backend.jit(paired)(operand, indices[:2])
     np.testing.assert_allclose(tc.backend.numpy(result), data[[0, 1], [2, 0]])
+
+
+def test_register_backend(npb):
+    class _CustomBackend(tc.backends.backend_factory.NumpyBackend):
+        def __init__(self):
+            super().__init__()
+            self.name = "custom_ext"
+
+    dummy_cls = type("DummyTensor", (), {"__module__": "dummy_ext_pkg.tensor"})
+    dummy = dummy_cls()
+    tc_factory = tc.backends.backend_factory
+    tn_factory = tn.backends.backend_factory
+    mod2bk = tc.interfaces.tensortrans.module2backend
+
+    try:
+        returned = tc.backends.register_backend(
+            "Custom_Ext",
+            _CustomBackend,
+            tensor_modules=("dummy_ext_pkg", "dummy_ext_core"),
+        )
+        assert returned is _CustomBackend
+
+        first = tc.get_backend("Custom_Ext")
+        first_tn = tn_factory.get_backend("custom_ext")
+        assert isinstance(first, _CustomBackend)
+        assert isinstance(first_tn, _CustomBackend)
+        assert tc.interfaces.which_backend(dummy, return_backend=False) == "custom_ext"
+        assert tc.interfaces.which_backend(dummy) is first
+
+        tc.backends.register_backend(
+            "custom_ext", _CustomBackend, tensor_modules="dummy_ext_pkg"
+        )
+        assert tc.get_backend("custom_ext") is first
+        assert tn_factory.get_backend("custom_ext") is first_tn
+
+        original_tc = tc.backend
+        original_tn = tn.backend_contextmanager.get_default_backend()
+        with tc.runtime_backend("Custom_Ext") as K:
+            assert K is first
+            assert tn.backend_contextmanager.get_default_backend() == "custom_ext"
+            c = tc.Circuit(1)
+            c.h(0)
+            np.testing.assert_allclose(c.state(), np.array([1.0, 1.0]) / np.sqrt(2.0))
+        assert tc.backend is original_tc
+        assert tn.backend_contextmanager.get_default_backend() == original_tn
+
+        with pytest.raises(RuntimeError, match="failed circuit"):
+            with tc.runtime_backend("Custom_Ext"):
+                raise RuntimeError("failed circuit")
+        assert tc.backend is original_tc
+        assert tn.backend_contextmanager.get_default_backend() == original_tn
+
+        with tn.DefaultBackend(original_tn):
+            with pytest.raises(AssertionError, match="default backend"):
+                with tc.runtime_backend("Custom_Ext"):
+                    pytest.fail(
+                        "backend was activated inside the TensorNetwork context"
+                    )
+            assert tc.backend is original_tc
+            assert tn.backend_contextmanager.get_default_backend() == original_tn
+    finally:
+        tc_factory._BACKENDS.pop("custom_ext", None)
+        tc_factory._INSTANTIATED_BACKENDS.pop("custom_ext", None)
+        tn_factory._BACKENDS.pop("custom_ext", None)
+        tn_factory._INSTANTIATED_BACKENDS.pop("custom_ext", None)
+        mod2bk.pop("dummy_ext_pkg", None)
+        mod2bk.pop("dummy_ext_core", None)
+
+
+def test_register_backend_conflicts(npb):
+    class _BackendA(tc.backends.backend_factory.NumpyBackend):
+        def __init__(self):
+            super().__init__()
+            self.name = "custom_conflict"
+
+    class _BackendB(tc.backends.backend_factory.NumpyBackend):
+        def __init__(self):
+            super().__init__()
+            self.name = "custom_conflict"
+
+    tc_factory = tc.backends.backend_factory
+    tn_factory = tn.backends.backend_factory
+    mod2bk = tc.interfaces.tensortrans.module2backend
+
+    try:
+        with pytest.raises(ValueError):
+            tc.backends.register_backend("  ", _BackendA)
+        with pytest.raises(TypeError):
+            tc.backends.register_backend("custom_conflict", object())
+        with pytest.raises(ValueError):
+            tc.backends.register_backend(
+                "custom_conflict", _BackendA, tensor_modules=""
+            )
+        with pytest.raises(ValueError):
+            tc.backends.register_backend(
+                "custom_conflict", _BackendA, tensor_modules="pkg.sub"
+            )
+        with pytest.raises(TypeError):
+            tc.backends.register_backend(
+                "custom_conflict",
+                _BackendA,
+                tensor_modules=("dummy_conflict_other", ["unhashable"]),
+            )
+        assert "custom_conflict" not in tc_factory._BACKENDS
+        assert "dummy_conflict_other" not in mod2bk
+
+        with pytest.raises(ValueError, match="Tensor module"):
+            tc.backends.register_backend(
+                "custom_conflict", _BackendA, tensor_modules="numpy"
+            )
+        assert "custom_conflict" not in tc_factory._BACKENDS
+        assert "custom_conflict" not in tn_factory._BACKENDS
+        assert mod2bk["numpy"] == "numpy"
+
+        tc.backends.register_backend(
+            "custom_conflict", _BackendA, tensor_modules="dummy_conflict_mod"
+        )
+        inst_a = tc.get_backend("custom_conflict")
+        tn_inst_a = tn_factory.get_backend("custom_conflict")
+
+        with pytest.raises(ValueError, match="already registered"):
+            tc.backends.register_backend(
+                "custom_conflict",
+                _BackendB,
+                tensor_modules="dummy_conflict_other",
+            )
+        assert tc.get_backend("custom_conflict") is inst_a
+        assert tn_factory.get_backend("custom_conflict") is tn_inst_a
+        assert "dummy_conflict_other" not in mod2bk
+    finally:
+        tc_factory._BACKENDS.pop("custom_conflict", None)
+        tc_factory._INSTANTIATED_BACKENDS.pop("custom_conflict", None)
+        tn_factory._BACKENDS.pop("custom_conflict", None)
+        tn_factory._INSTANTIATED_BACKENDS.pop("custom_conflict", None)
+        mod2bk.pop("dummy_conflict_mod", None)
+        mod2bk.pop("dummy_conflict_other", None)

@@ -8,7 +8,7 @@ import os
 import re
 from functools import reduce, partial
 from operator import mul
-from typing import Any, Callable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 
 from scipy.sparse import coo_matrix
 import tensornetwork
@@ -639,6 +639,9 @@ class TensorFlowBackend(tensorflow_backend.TensorFlowBackend, ExtendedBackend): 
     def stack(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return tf.stack(a, axis=axis)
 
+    def unstack(self, a: Tensor, axis: int = 0) -> List[Tensor]:
+        return tf.unstack(a, axis=axis)  # type: ignore
+
     def clip(self, a: Tensor, a_min: Tensor, a_max: Tensor) -> Tensor:
         return tf.clip_by_value(a, a_min, a_max)
 
@@ -916,6 +919,11 @@ class TensorFlowBackend(tensorflow_backend.TensorFlowBackend, ExtendedBackend): 
     def is_sparse(self, a: Tensor) -> bool:
         return isinstance(a, tf.SparseTensor)
 
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        entries = tf.gather_nd(dense, tf.reverse(sp.indices, axis=[1]))
+        values, entries = _promote_tf(sp.values, entries)
+        return tf.reduce_sum(values * entries)
+
     def cond(
         self,
         pred: bool,
@@ -1116,6 +1124,7 @@ class TensorFlowBackend(tensorflow_backend.TensorFlowBackend, ExtendedBackend): 
     ) -> Any:
         if isinstance(vectorized_argnums, int):
             vectorized_argnums = (vectorized_argnums,)
+        vectorized_argnums = tuple(sorted(vectorized_argnums))
         if vectorized_argnums == (0,):  # fast shortcut
 
             def wrapper(*args: Any, **kws: Any) -> Tensor:

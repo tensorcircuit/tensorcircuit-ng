@@ -872,6 +872,57 @@ class ExtendedBackend:
             "Backend '{}' has not implemented `stack`.".format(self.name)
         )
 
+    def unstack(self: Any, a: Tensor, axis: int = 0) -> List[Tensor]:
+        """
+        Split tensor ``a`` along ``axis`` into a list of tensors with that axis
+        removed, the inverse of :py:meth:`stack`.
+
+        :param a: tensor with rank at least one
+        :type a: Tensor
+        :param axis: the unstack axis, defaults to 0
+        :type axis: int, optional
+        :return: list of ``a.shape[axis]`` tensors
+        :rtype: List[Tensor]
+        """
+        raise NotImplementedError(
+            "Backend '{}' has not implemented `unstack`.".format(self.name)
+        )
+
+    def unstack_scalars(self: Any, a: Tensor) -> np.ndarray:  # type: ignore[type-arg]
+        """
+        Split tensor ``a`` into its scalar elements with a single op.
+
+        Use it at the top of a differentiated and jitted function instead of
+        reading ``params[k]`` at every gate: on the JAX backend, each such read
+        adds a slice whose gradient XLA assembles slowly, so compile time grows
+        roughly quadratically with the number of reads.
+
+        The result is a NumPy object array with the shape of ``a`` whose entries
+        are the backend scalars, so full indices, partial indices, slices and
+        iteration all read like they do on ``a``. A partial index such as
+        ``result[i, j]`` gives a NumPy object array, not a backend tensor; pass
+        it to :py:meth:`stack` as ``list(result[i, j])`` if a tensor is needed.
+
+        :Example:
+
+        >>> params = tc.backend.ones([2, 3, 2])
+        >>> thetas = tc.backend.unstack_scalars(params)
+        >>> c = tc.Circuit(3)
+        >>> c.rzz(0, 1, theta=thetas[1, 0, 0])
+        >>> for j, theta in enumerate(thetas[0, :, 1]):
+        ...     c.rx(j, theta=theta)
+
+        :param a: tensor with rank at least one and a static shape
+        :type a: Tensor
+        :return: object array of backend scalars with the same shape as ``a``
+        :rtype: np.ndarray
+        """
+        scalars = self.unstack(self.reshape(a, [-1]))
+        result = np.empty(len(scalars), dtype=object)
+        for k, scalar in enumerate(scalars):
+            result[k] = scalar
+        return result.reshape(tuple(a.shape))
+
     def concat(self: Any, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         """
         Join a sequence of arrays along an existing axis.
@@ -2150,6 +2201,16 @@ class ExtendedBackend:
         raise NotImplementedError(
             "Backend '{}' has not implemented `is_sparse`.".format(self.name)
         )
+
+    def sparse_dense_trace(self: Any, sp: Tensor, dense: Tensor) -> Tensor:
+        """
+        Return the trace of the product of a sparse and a dense matrix.
+
+        :param sp: Sparse matrix with shape (m, n).
+        :param dense: Dense matrix with shape (n, m).
+        :return: Scalar trace, without conjugation of either matrix.
+        """
+        return self.trace(sp @ dense)
 
     def device(self: Any, a: Tensor) -> str:
         """

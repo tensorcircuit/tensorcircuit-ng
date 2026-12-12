@@ -714,22 +714,27 @@ def test_circuit_add_demo():
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
 def test_replace_mps_inputs_invalidates_expectation_cache(backend):
-    c = tc.Circuit(1)
+    c = tc.Circuit(1, inputs=tc.array_to_tensor([1, 0]))
     np.testing.assert_allclose(c.expectation_ps(z=[0]), 1)
-    source = tc.Circuit(1)
-    source.x(0)
-    c.replace_mps_inputs(source.quvector())
+    source = tc.Circuit(1, inputs=tc.array_to_tensor([0, 1])).quvector()
+    c.replace_mps_inputs(source)
+    source.out_edges[0].node1.tensor = tc.array_to_tensor([1, 0])
     np.testing.assert_allclose(c.expectation_ps(z=[0]), -1)
+    np.testing.assert_allclose(c.copy().state(), [0, 1])
+    c.measure_instruction(0)
+    np.testing.assert_allclose(c.sample_measurements(shots=3, seed=21), np.ones((3, 1)))
 
 
-def test_circuit_replace_inputs():
+@pytest.mark.parametrize("circuit_type", [tc.Circuit, tc.DMCircuit])
+def test_circuit_replace_inputs(npb, circuit_type):
     n = 3
-    c = tc.Circuit(n, inputs=np.zeros([2**n]))
+    c = circuit_type(n, inputs=np.zeros([2**n]))
     for i in range(n):
         c.H(i)
     evenstate = np.ones([2**n])
     evenstate /= np.linalg.norm(evenstate)
     c.replace_inputs(evenstate)
+    np.testing.assert_allclose(c.copy().state(), c.state(), atol=1e-6)
     for i in range(n):
         np.testing.assert_allclose(c.expectation_ps(z=[i]), 1.0, atol=1e-5)
 
@@ -1966,6 +1971,47 @@ def test_initial_mapping():
         c.expectation_ps(z=[1]), c3.expectation_ps(z=[7]), atol=1e-5
     )
     print(c3.draw())
+
+
+def test_initial_mapping_preserves_inputs(npb):
+    psi = tc.array_to_tensor([1, 2j, -1, 3]) / np.sqrt(15)
+    c = tc.Circuit(2, inputs=psi)
+    c.ry(0, theta=0.3)
+    state = tc.backend.numpy(c.state())
+    np.testing.assert_allclose(
+        c.initial_mapping({0: 0, 1: 1}).state(), state, atol=1e-6
+    )
+    mapped = c.initial_mapping({0: 2, 1: 0}, n=3)
+    expected = [state[0], state[2], 0, 0, state[1], state[3], 0, 0]
+    np.testing.assert_allclose(mapped.state(), expected, atol=1e-6)
+    np.testing.assert_allclose(mapped.copy().state(), expected, atol=1e-6)
+    np.testing.assert_allclose(c.state(), state, atol=1e-6)
+    pytest.importorskip("qiskit")
+    exported = tc.Circuit.from_qiskit(mapped.to_qiskit(enable_inputs=True))
+    np.testing.assert_allclose(exported.state(), expected, atol=1e-6)
+
+
+@pytest.mark.parametrize("input_key", ["mps_inputs", "tensors"])
+def test_initial_mapping_requires_explicit_mps_layout(npb, input_key):
+    tensors = [np.reshape([0, 1], (1, 2, 1)), np.reshape([1, 0], (1, 2, 1))]
+    if input_key == "mps_inputs":
+        params = {"mps_inputs": tc.Circuit(2, tensors=tensors).quvector()}
+    else:
+        params = {"tensors": tensors}
+    c = tc.Circuit(2, **params)
+    c.x(0)
+    layout = {0: 1, 1: 0}
+    with pytest.raises(ValueError, match="target layout via circuit_params"):
+        c.initial_mapping(layout)
+
+    mapped = c.initial_mapping(layout, circuit_params=params)
+    np.testing.assert_allclose(mapped.state(), [0, 0, 0, 1])
+
+
+def test_initial_mapping_rejects_operator_inputs(npb):
+    c = tc.Circuit(2, inputs=np.eye(4))
+    with pytest.raises(ValueError, match="matrix/operator inputs"):
+        c.initial_mapping({0: 1, 1: 0})
 
 
 def test_compose_keeps_instructions():

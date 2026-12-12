@@ -9,6 +9,7 @@ from functools import partial
 import numpy as np
 import pytest
 import tensornetwork as tn
+from scipy import sparse as scipy_sparse
 from pytest_lazyfixture import lazy_fixture as lf
 
 thisfile = os.path.abspath(__file__)
@@ -1658,8 +1659,10 @@ def test_PauliStringSum2MVP(backend):
         [3, 3, 0, 0],  # Z0 Z1
         [1, 2, 0, 0],  # X0 Y1
         [0, 2, 2, 3],  # Y1 Y2 Z3
+        [2, 0, 0, 0],  # Y0 shares the X0 flip
+        [1, 0, 3, 0],  # X0 Z2 shares the X0 flip
     ]
-    weights = [0.5, -0.3, 1.2, 0.7, -0.9]
+    weights = [0.5, -0.3, 1.2, 0.7, -0.9, 0.2j, -0.4]
 
     mvp = qu.PauliStringSum2MVP(structures, weights)
     H_dense = qu.PauliStringSum2Dense(structures, weights)
@@ -1692,6 +1695,49 @@ def test_PauliStringSum2MVP(backend):
     psi3 = tc.backend.convert_to_tensor(psi3)
     result_id = mvp_id(psi3)
     np.testing.assert_allclose(result_id, 2.0 * psi3, atol=1e-5)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_Lindblad2PauliStringSum(backend, highp):
+    K = tc.backend
+    h_words, h_weights = [[2, 0], [1, 2], [0, 2], [0, 0]], [0.3, -0.2, 0.4, 1.0]
+    jumps = [
+        ([[0, 0], [1, 2], [2, 1], [3, 3], [1, 2]], [0.1j, 0.2, 0.3j, -0.4, 0.1]),
+        ([[1, 0], [2, 0], [0, 1], [0, 2]], [0.2, 0.2j, 0.3, 0.3j]),
+    ]
+    rho = K.convert_to_tensor(
+        np.arange(16).reshape(4, 4) / 16 + 0.1j, dtype=tc.dtypestr
+    )
+    for hs, hw in [(h_words, h_weights), ([], [])]:
+        structures, weights = qu.Lindblad2PauliStringSum((hs, hw), jumps=jumps)
+        assert len(structures) == len(set(map(tuple, structures)))
+        h = (
+            qu.PauliStringSum2Dense(hs, hw)
+            if hs
+            else K.zeros((4, 4), dtype=tc.dtypestr)
+        )
+        expected = -1j * (h @ rho - rho @ h)
+        for words, coefficients in jumps:
+            c = qu.PauliStringSum2Dense(words, coefficients)
+            cd = K.adjoint(c)
+            expected = expected + c @ rho @ cd - 0.5 * (cd @ c @ rho + rho @ cd @ c)
+        actual = qu.PauliStringSum2MVP(structures, weights)(K.reshape(rho, [-1]))
+        np.testing.assert_allclose(
+            K.numpy(actual), K.numpy(K.reshape(expected, [-1])), atol=1e-12, rtol=0
+        )
+    structures, weights = qu.Lindblad2PauliStringSum(([], []))
+    np.testing.assert_allclose(
+        qu.PauliStringSum2MVP(structures, weights)(rho), K.zeros_like(rho)
+    )
+
+
+def test_Lindblad2PauliStringSum_invalid_inputs(npb):
+    with pytest.raises(ValueError, match="one weight per Pauli string"):
+        qu.Lindblad2PauliStringSum(([[3]], []))
+    with pytest.raises(ValueError, match="one weight per Pauli string"):
+        qu.Lindblad2PauliStringSum(([], []), jumps=[([[1]], [0.5, 1.0])])
+    with pytest.raises(ValueError, match="use codes"):
+        qu.Lindblad2PauliStringSum(([[4]], [1.0]))
 
 
 def test_PauliStringSum2MVP_diagonal_dtype(npb):
@@ -1956,3 +2002,76 @@ def test_count_d2s_preserves_gradient(backend):
         [0.4, 0.0, -0.6, 0.8],
         atol=1e-6,
     )
+
+
+@pytest.mark.parametrize("dtype,entry", [(np.bool_, True), (np.int8, 100)])
+def test_sparse_trace_preserves_matmul_reduction(npb, dtype, entry):
+    sparse = scipy_sparse.coo_matrix([[entry, entry], [0, 0]], dtype=dtype)
+    dense = np.array([[1, 0], [1, 0]], dtype=dtype)
+    for a, b in ((sparse, dense), (dense, sparse)):
+        np.testing.assert_equal(qu.trace_product(a, b), (a @ b).trace())
+
+
+def test_sparse_trace_numpy_matrix(npb):
+    sparse = scipy_sparse.coo_matrix([[1.0, 2.0], [0.0, 3.0]])
+    dense = sparse.T.todense()
+    for a, b in ((sparse, dense), (dense, sparse)):
+        np.testing.assert_allclose(qu.trace_product(a, b), 14.0)
+
+
+def test_sparse_dense_trace_jax_layouts(jaxb):
+    from jax.experimental import sparse
+
+    K = tc.backend
+    a = K.convert_to_tensor([[1.0, 2.0], [3.0, 4.0]])
+    b = K.convert_to_tensor([[2.0, 1.0], [3.0, 4.0]])
+    for matrix in (
+        sparse.COO.fromdense(a),
+        sparse.CSR.fromdense(a),
+        sparse.CSC.fromdense(a),
+        sparse.BCSR.fromdense(a),
+        sparse.BCOO.fromdense(a, nse=6),
+        sparse.BCOO.fromdense(a, n_batch=1),
+        sparse.BCOO.fromdense(a, n_dense=1),
+    ):
+
+        def trace(dense):
+            return qu.trace_product(matrix, dense)
+
+        np.testing.assert_allclose(qu.trace_product(b, matrix), 27.0)
+        value, grad = K.jit(K.value_and_grad(trace))(b)
+        np.testing.assert_allclose(value, 27.0)
+        np.testing.assert_allclose(grad, np.asarray(a).T)
+
+    empty = sparse.BCOO(
+        (K.zeros([1], dtype="float32"), K.convert_to_tensor([[0, 2]], dtype="int32")),
+        shape=(0, 2),
+    )
+    np.testing.assert_equal(
+        float(qu.trace_product(empty, K.zeros([2, 0], dtype="float32"))), 0.0
+    )
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_sparse_dense_trace_rectangular_duplicates(backend):
+    K = tc.backend
+    indices = K.convert_to_tensor([[0, 1], [0, 1], [1, 2]], dtype="int64")
+    values = K.convert_to_tensor([1 + 2j, -1j, 3j], dtype="complex64")
+    sparse_matrix = K.coo_sparse_matrix(indices, values, (2, 3))
+    dense = K.convert_to_tensor([[0, 0], [2, 0], [0, 4]], dtype="float32")
+    for args in ((sparse_matrix, dense), (dense, sparse_matrix)):
+        result = qu.trace_product(*args)
+        assert K.dtype(result) == "complex64"
+        np.testing.assert_allclose(K.numpy(result), 2 + 14j)
+
+
+def test_sparse_dense_trace_csr_empty_rows(torchb):
+    K = tc.backend
+    values = K.convert_to_tensor([2.0, -1.0]).requires_grad_()
+    matrix = K.csr_sparse_matrix([0, 0, 2, 2], [0, 1], values, (3, 2))
+    dense = K.convert_to_tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]).requires_grad_()
+    result = qu.trace_product(dense, matrix)
+    result.backward()
+    np.testing.assert_allclose(K.numpy(result), -1.0)
+    np.testing.assert_array_equal(K.numpy(dense.grad), [[0, 2, 0], [0, -1, 0]])
+    np.testing.assert_array_equal(K.numpy(values.grad), [2, 5])

@@ -163,6 +163,10 @@ class SymbolCircuit(Circuit):
         self._extra_qir: List[Dict[str, Any]] = []
         self._measure_counter = 0
 
+    def replace_mps_inputs(self, mps_inputs: QuOperator) -> None:
+        """Raise NotImplementedError because SymbolCircuit does not support MPS inputs."""
+        raise NotImplementedError("mps_inputs are not yet supported in SymbolCircuit")
+
     # ── gate registration overrides ───────────────────────────────────────────
 
     @staticmethod
@@ -310,6 +314,18 @@ class SymbolCircuit(Circuit):
             diagonal=diagonal,
             ir_dict=ir_dict,
         )
+
+    @backend_numpy
+    def initial_mapping(
+        self,
+        logical_physical_mapping: Dict[int, int],
+        n: Optional[int] = None,
+        circuit_params: Optional[Dict[str, Any]] = None,
+    ) -> "SymbolCircuit":
+        """
+        Remap gates, instructions and the initial state with backend isolation.
+        """
+        return super().initial_mapping(logical_physical_mapping, n, circuit_params)  # type: ignore
 
     @backend_numpy
     def _copy(

@@ -42,7 +42,7 @@ Not planned in the framework:
 - A full-featured quantum compiler; compilation here is limited to what hardware workflows need, reusing tools such as Qiskit.
 - Graphical user interfaces, which can be built on top of the library instead.
 
-Work in these areas, however complex, is welcome in `examples/` as demonstrations or paper reproductions. A separate repository is considered only for work that is self-contained, complete, and of substantial value to users, since each repository adds maintenance and version-pinning burden. Everything else belongs in downstream projects.
+Work in these areas, however complex, is welcome in `examples/` as demonstrations or paper reproductions. A reproduction belongs directly in `examples/reproduce_papers/` only while it stays small: one self-contained script of roughly under 300 lines that produces its figure. A reproduction that grows past that belongs in [TenCirLab](https://github.com/tensorcircuit/TenCirLab), the downstream experimental layer for paper reproductions and the reusable components they grow, built on TensorCircuit-NG, TensorNetwork-NG, and TenCirPauli. Beyond TenCirLab, a new repository is considered only for work that is self-contained, complete, and of substantial value to users, since each repository adds maintenance and version-pinning burden. Everything else belongs in downstream projects.
 
 `tensorcircuit.tnalg` is kept for its practical uses but will not grow into a general tensor-network algorithm library. Its symmetric block-sparse support fit poorly with the fixed-shape JIT model and cost more to maintain than it gave, a lesson behind the scope above. Likewise, marking a feature as experimental is not a route into the framework: a feature is either maintained properly or not added.
 
