@@ -11,7 +11,7 @@ CuPy backend. Not in the tensornetwork package and highly experimental.
 # pylint: disable=invalid-name
 
 import logging
-from typing import Any, Callable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -123,6 +123,12 @@ class CuPyBackend(tnbackend, ExtendedBackend):  # type: ignore
             dtype = dtypestr
         return cp.zeros(shape, dtype=dtype)
 
+    def zeros_like(self, a: Tensor, dtype: Optional[str] = None) -> Tensor:
+        return cp.zeros_like(a, dtype=dtype)
+
+    def ones_like(self, a: Tensor, dtype: Optional[str] = None) -> Tensor:
+        return cp.ones_like(a, dtype=dtype)
+
     def copy(self, a: Tensor) -> Tensor:
         return a.copy()
 
@@ -131,6 +137,9 @@ class CuPyBackend(tnbackend, ExtendedBackend):  # type: ignore
 
     def abs(self, a: Tensor) -> Tensor:
         return cp.abs(a)
+
+    def power(self, a: Tensor, b: Union[Tensor, float]) -> Tensor:
+        return cp.power(a, b)
 
     def sin(self, a: Tensor) -> Tensor:
         return cp.sin(a)
@@ -202,6 +211,9 @@ class CuPyBackend(tnbackend, ExtendedBackend):  # type: ignore
 
     def stack(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return cp.stack(a, axis=axis)
+
+    def unstack(self, a: Tensor, axis: int = 0) -> List[Tensor]:
+        return list(cp.moveaxis(a, axis, 0))
 
     def concat(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return cp.concatenate(a, axis=axis)

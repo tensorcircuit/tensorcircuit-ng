@@ -6,7 +6,7 @@ Backend magic inherited from tensornetwork: jax backend
 
 import logging
 from functools import partial
-from typing import Any, Callable, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -29,6 +29,7 @@ libjax: Any
 jnp: Any
 jsp: Any
 optax: Any
+sparse: Any
 
 
 class optax_optimizer:
@@ -129,6 +130,7 @@ def _qr_jax(
     q, r = adaware_qr(tensor)
     if non_negative_diagonal:
         phases = jnp.sign(jnp.diagonal(r))
+        phases = jnp.where(phases == 0, jnp.ones_like(phases), phases)
         q = q * phases
         r = phases.conj()[:, None] * r
     center_dim = q.shape[1]
@@ -155,6 +157,7 @@ def _rq_jax(
     q, r = adaware_qr(jnp.conj(jnp.transpose(tensor)))
     if non_negative_diagonal:
         phases = jnp.sign(jnp.diagonal(r))
+        phases = jnp.where(phases == 0, jnp.ones_like(phases), phases)
         q = q * phases
         r = phases.conj()[:, None] * r
     r, q = jnp.conj(jnp.transpose(r)), jnp.conj(jnp.transpose(q))  # M=r*q at this point
@@ -451,6 +454,12 @@ class JaxBackend(jax_backend.JaxBackend, ExtendedBackend):  # type: ignore
     def stack(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return jnp.stack(a, axis=axis)
 
+    def unstack(self, a: Tensor, axis: int = 0) -> List[Tensor]:
+        unstack = getattr(jnp, "unstack", None)
+        if unstack is None:
+            return list(jnp.moveaxis(a, axis, 0))
+        return list(unstack(a, axis=axis))
+
     def concat(self, a: Sequence[Tensor], axis: int = 0) -> Tensor:
         return jnp.concatenate(a, axis=axis)
 
@@ -516,12 +525,7 @@ class JaxBackend(jax_backend.JaxBackend, ExtendedBackend):  # type: ignore
         return jnp.cumsum(a, axis)
 
     def is_tensor(self, a: Any) -> bool:
-        if not isinstance(a, jnp.ndarray):
-            return False
-        # isinstance(np.eye(1), jax.numpy.ndarray) = True!
-        if getattr(a, "_value", None) is not None:
-            return True
-        return False
+        return not isinstance(a, np.ndarray) and isinstance(a, jnp.ndarray)
 
     def solve(self, A: Tensor, b: Tensor, assume_a: str = "gen") -> Tensor:  # type: ignore
         return jsp.linalg.solve(A, b, assume_a=assume_a)
@@ -773,6 +777,9 @@ class JaxBackend(jax_backend.JaxBackend, ExtendedBackend):  # type: ignore
     ) -> Tensor:
         return libjax.lax.scan(f, init, xs)
 
+    def gather(self, operand: Tensor, indices: Tensor, axis: int = 0) -> Tensor:
+        return jnp.take(operand, indices, axis=axis)
+
     def scatter(
         self, operand: Tensor, indices: Tensor, updates: Tensor, mode: str = "update"
     ) -> Tensor:
@@ -817,7 +824,32 @@ class JaxBackend(jax_backend.JaxBackend, ExtendedBackend):  # type: ignore
         return sp_a.todense()
 
     def is_sparse(self, a: Tensor) -> bool:
-        return isinstance(a, sparse.JAXSparse)  # type: ignore
+        return isinstance(a, sparse.JAXSparse)
+
+    def sparse_dense_trace(self, sp: Tensor, dense: Tensor) -> Tensor:
+        dense = jnp.asarray(dense)
+        if 0 in sp.shape:
+            return jnp.sum(jnp.zeros(0, dtype=jnp.result_type(sp.data, dense)))
+        if isinstance(sp, sparse.COO):
+            return jnp.sum(sp.data * dense[sp.col, sp.row])
+        if isinstance(sp, (sparse.CSR, sparse.CSC)):
+            major = jnp.repeat(
+                jnp.arange(sp.indptr.size - 1, dtype=sp.indices.dtype),
+                jnp.diff(sp.indptr),
+                total_repeat_length=sp.nse,
+            )
+            rows, cols = (
+                (major, sp.indices)
+                if isinstance(sp, sparse.CSR)
+                else (sp.indices, major)
+            )
+            return jnp.sum(sp.data * dense[cols, rows])
+        coo = sp.to_bcoo() if isinstance(sp, sparse.BCSR) else sp
+        coo = coo.update_layout(n_batch=0, n_dense=0)
+        rows, cols = coo.indices.T
+        entries = dense.at[cols, rows].get(mode="fill", fill_value=0)
+        valid = (rows < sp.shape[0]) & (cols < sp.shape[1])
+        return jnp.sum(jnp.where(valid, coo.data, 0) * entries)
 
     def device(self, a: Tensor) -> str:
         (dev,) = a.devices()

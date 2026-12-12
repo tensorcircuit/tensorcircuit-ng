@@ -29,7 +29,6 @@ from scipy.sparse import csr_matrix
 from tensornetwork.network_components import AbstractNode, CopyNode, Edge, Node, connect
 from tensornetwork.network_operations import (
     copy,
-    get_subgraph_dangling,
     remove_node,
 )
 
@@ -38,6 +37,7 @@ from .cons import (
     contractor,
     dtypestr,
     get_backend,
+    get_subgraph_dangling,
     idtypestr,
     npdtype,
     rdtypestr,
@@ -185,13 +185,14 @@ def aslinearoperator(
 
 def get_all_nodes(edges: Iterable[Edge]) -> List[Node]:
     """Return the set of nodes connected to edges."""
-    nodes = []
-    for edge in edges:
-        if edge.node1 is not None and edge.node1 not in nodes:
-            nodes.append(edge.node1)
-        if edge.node2 is not None and edge.node2 not in nodes:
-            nodes.append(edge.node2)
-    return nodes
+    return list(
+        dict.fromkeys(
+            node
+            for edge in edges
+            for node in (edge.node1, edge.node2)
+            if node is not None
+        )
+    )
 
 
 def onehot_d_tensor(_k: Union[int, Tensor], d: int = 2) -> Tensor:
@@ -211,6 +212,23 @@ def onehot_d_tensor(_k: Union[int, Tensor], d: int = 2) -> Tensor:
         _k = backend.convert_to_tensor(_k)
         vec = backend.one_hot(backend.cast(_k, "int32"), d)
     return backend.cast(vec, dtypestr)
+
+
+_LABEL_CODES = np.array([ord(ch) for ch in _ALPHABET], dtype=np.uint32)
+# int8 digit of each code point below 256, -1 for characters out of 0-9A-Za-z
+_LABEL_DIGITS = np.full(256, -1, dtype=np.int8)
+_LABEL_DIGITS[_LABEL_CODES] = np.arange(len(_ALPHABET))
+_LABEL_DIGITS[[ord(ch) for ch in _ALPHABET.lower()]] = np.arange(len(_ALPHABET))
+# labels are encoded in chunks to bound the temporary digit and code arrays
+_LABEL_CHUNK = 2**14
+
+
+def _check_label_dim(dim: int) -> None:
+    if dim > 36:
+        raise NotImplementedError(
+            f"String basis label supports d<=36 (0-9A-Z). Got dim={dim}. "
+            "Use an integer array/tensor of length n instead."
+        )
 
 
 def _decode_basis_label(label: str, n: int, dim: int) -> List[int]:
@@ -233,27 +251,74 @@ def _decode_basis_label(label: str, n: int, dim: int) -> List[int]:
     :raises ValueError: if the label length mismatches ``n``,
                         or contains invalid/out-of-range characters
     """
-    if dim > 36:
-        raise NotImplementedError(
-            f"String basis label supports d<=36 (0-9A-Z). Got dim={dim}. "
-            "Use an integer array/tensor of length n instead."
+    return _decode_basis_labels([label], n, dim)[0].tolist()  # type: ignore
+
+
+def _decode_basis_labels(labels: Sequence[str], n: int, dim: int) -> Tensor:
+    """
+    Vectorized :py:func:`_decode_basis_label` for many labels, case-insensitive.
+
+    :param labels: basis label strings, each of length ``n``
+    :type labels: Sequence[str]
+    :param n: number of sites
+    :type n: int
+    :param dim: local dimension (2 <= dim <= 36)
+    :type dim: int
+    :return: digits in shape ``[len(labels), n]``
+    :rtype: np.ndarray
+    """
+    _check_label_dim(dim)
+    arr = np.asarray(labels, dtype=str).reshape([-1])
+    lengths = np.char.str_len(arr)
+    if np.any(lengths != n):
+        bad = int(lengths[np.argmax(lengths != n)])
+        raise ValueError(f"Basis label length mismatch: expect {n}, got {bad}")
+    width = max(n, 1)
+    codes = arr.astype(f"U{width}", copy=False).view(np.uint32).reshape([-1, width])
+    digits = np.empty([codes.shape[0], n], dtype=np.int8)
+    # column-wise lookups keep the intp index temporaries small
+    for j in range(n):
+        digits[:, j] = np.take(_LABEL_DIGITS, codes[:, j], mode="clip")
+    if np.any(digits < 0):
+        i, j = np.argwhere(digits < 0)[0]
+        raise ValueError(
+            f"Invalid character '{arr[i][j]}' in basis label (allowed 0-9A-Z)."
         )
-    s = label.upper()
-    if len(s) != n:
-        raise ValueError(f"Basis label length mismatch: expect {n}, got {len(s)}")
-    digits = []
-    for ch in s:
-        if ch not in _ALPHABET:
-            raise ValueError(
-                f"Invalid character '{ch}' in basis label (allowed 0-9A-Z)."
-            )
-        v = _ALPHABET.index(ch)
-        if v >= dim:
-            raise ValueError(
-                f"Digit '{ch}' (= {v}) out of range for base-d with dim={dim}."
-            )
-        digits.append(v)
+    if np.any(digits >= dim):
+        i, j = np.argwhere(digits >= dim)[0]
+        raise ValueError(
+            f"Digit '{_ALPHABET[digits[i, j]]}' (= {digits[i, j]}) "
+            f"out of range for base-d with dim={dim}."
+        )
     return digits
+
+
+def _encode_basis_labels(states: Tensor, n: int, dim: int) -> List[str]:
+    """
+    Encode basis states as base-``dim`` label strings (0-9A-Z) on the host.
+
+    :param states: linear basis indices in shape ``[m]``
+        or per-site digits in shape ``[m, n]``
+    :type states: np.ndarray
+    :param n: number of sites
+    :type n: int
+    :param dim: local dimension (2 <= dim <= 36)
+    :type dim: int
+    :return: ``m`` label strings of length ``n``
+    :rtype: List[str]
+    """
+    _check_label_dim(dim)
+    states = np.asarray(states)
+    powers = dim ** np.arange(n - 1, -1, -1, dtype=np.int64)
+    width = max(n, 1)
+    labels: List[str] = []
+    for start in range(0, states.shape[0], _LABEL_CHUNK):
+        block = states[start : start + _LABEL_CHUNK]
+        digits = block if block.ndim == 2 else block[:, None] // powers % dim
+        codes = np.zeros([digits.shape[0], width], dtype=np.uint32)
+        codes[:, :n] = _LABEL_CODES[digits.astype(np.int64)]
+        labels += codes.view(f"U{width}").reshape([-1]).tolist()
+    return labels
 
 
 def _infer_num_sites(D: int, dim: int) -> int:
@@ -468,20 +533,18 @@ def reachable(
     if isinstance(inputs, Edge):
         inputs = [inputs.node1]
 
-    processed_inputs = []
+    processed_inputs: Dict[AbstractNode, None] = {}
     for inp in inputs:
         if isinstance(inp, AbstractNode):
-            if inp not in processed_inputs:
-                processed_inputs.append(inp)
+            processed_inputs[inp] = None
         elif isinstance(inp, Edge):
-            if inp.node1 not in processed_inputs:
-                processed_inputs.append(inp.node1)
+            processed_inputs[inp.node1] = None
         else:
             raise TypeError(
                 f"input to `reachable` has to be an iterable of "
                 f"Nodes or Edges, got {type(inp)} instead."
             )
-    return _reachable(processed_inputs)
+    return _reachable(list(processed_inputs))
 
 
 # Edge ordering convention: out_edges first, in_edges second.
@@ -2254,6 +2317,76 @@ def heisenberg_hamiltonian(
     return PauliStringSum2Dense(ls, weight, numpy=numpy)
 
 
+def Lindblad2PauliStringSum(
+    hamiltonian: Tuple[Sequence[Sequence[int]], Sequence[Tensor]],
+    jumps: Sequence[Tuple[Sequence[Sequence[int]], Sequence[Tensor]]] = (),
+) -> Tuple[List[List[int]], Tensor]:
+    """
+    Translate a Pauli Hamiltonian and jumps into a vectorized Lindbladian.
+
+    Uses row-major vectorization, ``vec(A rho B) = (A ⊗ Bᵀ) vec(rho)``.
+    The returned strings act on 2N qubits: row indices first, then column
+    indices. Structures are processed statically on the host; weights use
+    backend operations and support JIT and differentiation. Duplicate strings
+    are merged.
+    No operator is built; pass the result to :func:`PauliStringSum2MVP`.
+
+    :param hamiltonian: A ``(structures, weights)`` pair. Structures are static
+        N-qubit Pauli strings using 0: I, 1: X, 2: Y, 3: Z; weights are the
+        corresponding Hamiltonian coefficients.
+    :type hamiltonian: Tuple[Sequence[Sequence[int]], Sequence[Tensor]]
+    :param jumps: Each jump is a ``(structures, weights)`` pair. Include the
+        square root of its rate in the weights; for example, amplitude damping
+        uses ``[[1], [2]]`` with weights ``[sqrt(rate)/2, 1j*sqrt(rate)/2]``.
+    :type jumps: Sequence[Tuple[Sequence[Sequence[int]], Sequence[Tensor]]]
+    :raises ValueError: If the Hamiltonian or a jump has a different number of strings and weights.
+    :return: Unique 2N-qubit Pauli strings and their backend weight tensor.
+    :rtype: Tuple[List[List[int]], Tensor]
+    """
+    h_structures, h_weights = hamiltonian
+    if len(h_structures) != len(h_weights) or any(
+        len(structures) != len(weights) for structures, weights in jumps
+    ):
+        raise ValueError(
+            "The Hamiltonian and each jump require one weight per Pauli string."
+        )
+    strings = list(h_structures) + [s for structures, _ in jumps for s in structures]
+    n = len(strings[0]) if strings else 0
+    if any(len(s) != n or any(p not in (0, 1, 2, 3) for p in s) for s in strings):
+        raise ValueError("Pauli strings must have equal lengths and use codes 0–3.")
+    identity = (0,) * n
+    terms: Dict[Tuple[int, ...], Tensor] = {}
+
+    def add(left: Sequence[int], right: Sequence[int], weight: Tensor) -> None:
+        key = tuple(left) + tuple(right)
+        terms[key] = terms.get(key, 0) + weight
+
+    for p, w in zip(h_structures, h_weights):
+        w = backend.convert_to_tensor(w, dtype=dtypestr)
+        add(p, identity, -1j * w)
+        add(identity, p, 1j * (-1) ** tuple(p).count(2) * w)
+
+    # Pauli codes multiply by XOR, with this ordered-product phase table.
+    phases = ((1, 1, 1, 1), (1, 1, 1j, -1j), (1, -1j, 1, 1j), (1, 1j, -1j, 1))
+    for structures, weights in jumps:
+        weights = [backend.convert_to_tensor(w, dtype=dtypestr) for w in weights]
+        for p, a in zip(structures, weights):
+            for q, b in zip(structures, weights):
+                add(p, q, a * backend.conj(b) * (-1) ** tuple(q).count(2))
+                product = tuple(x ^ y for x, y in zip(p, q))
+                phase = reduce(mul, (phases[x][y] for x, y in zip(p, q)), 1)
+                decay = -0.5 * backend.conj(a) * b * phase
+                add(product, identity, decay)
+                add(identity, product, decay * (-1) ** product.count(2))
+
+    coefficients = (
+        backend.stack(list(terms.values()))
+        if terms
+        else backend.zeros((0,), dtype=dtypestr)
+    )
+    return [list(s) for s in terms], coefficients
+
+
 def PauliStringSum2MVP(
     structures: Sequence[Sequence[int]],
     weights: Sequence[float],
@@ -2263,7 +2396,8 @@ def PauliStringSum2MVP(
     The returned function `mvp(psi)` computes sum(w_i * P_i * psi).
     Pure Z/I terms are merged into one precomputed diagonal; each remaining term
     is applied with backend flips (for X/Y) and broadcasting (for Z/Y phases),
-    avoiding explicit matrix construction.
+    avoiding explicit matrix construction. Applying flips before phases lets
+    compiled backends reuse flips shared by multiple terms.
 
     :param structures: List of Pauli strings, e.g. [[1, 0, 3], [0, 2, 0]] for X0 Z2 and Y1.
         (0: I, 1: X, 2: Y, 3: Z)
@@ -2304,13 +2438,13 @@ def PauliStringSum2MVP(
             diagonal_terms.append(i)
             continue
 
-        # Z mask comes from Z terms AND Y terms (Y = i * X * Z)
+        # Apply flips before the Z/Y mask: Y = -i * Z * X.
         term_mask_indices.append(tuple(sorted(z_indices + y_indices)))
         # Flip axes come from X terms AND Y terms
         term_flip_axes.append(tuple(sorted(x_indices + y_indices)))
-        # Global phase: each Y contributes 1j; weights follow the global dtype
+        # Global phase: each Y contributes -1j; weights follow the global dtype
         term_weights.append(
-            backend.convert_to_tensor(w, dtype=dtypestr) * (1j) ** len(y_indices)
+            backend.convert_to_tensor(w, dtype=dtypestr) * (-1j) ** len(y_indices)
         )
 
     # Pre-fuse per-axis Z masks into a single broadcastable mask per term.
@@ -2360,17 +2494,12 @@ def PauliStringSum2MVP(
             total_res = psi_tensor * diagonal
 
         for i in range(len(term_weights)):
-            term_psi = psi_tensor
+            term_psi = backend.flip(psi_tensor, term_flip_axes[i])
 
-            # 1. Apply fused Z mask via a single broadcast multiply
             fused = term_fused_masks[i]
             if fused is not None:
                 term_psi = term_psi * fused
 
-            # 2. Apply X/Y flips
-            term_psi = backend.flip(term_psi, term_flip_axes[i])
-
-            # 3. Apply weight
             total_res = total_res + (term_psi * term_weights[i])
 
         if is_flat:
@@ -2784,10 +2913,13 @@ def count_s2d(
     :rtype: Tensor
     """
     dim = 2 if dim is None else dim
+    # ``mode="add"``: jittable ``sample2count`` pads with index -1 and count 0,
+    # which must not overwrite the last entry
     return backend.scatter(
         backend.cast(backend.zeros([dim**n]), srepr[1].dtype),
         backend.reshape(srepr[0], [-1, 1]),
         srepr[1],
+        mode="add",
     )
 
 
@@ -2922,15 +3054,10 @@ def count_vector2dict(
     dim = 2 if dim is None else dim
     b = which_backend(count)
     values = b.numpy(count).tolist()
-    out_int = {i: values[i] for i in range(dim**n)}
     if key == "int":
-        return out_int
-    else:
-        out_str = {}
-        for k, v in out_int.items():
-            kn = np.base_repr(k, base=dim).zfill(n)
-            out_str[kn] = v
-        return out_str
+        return dict(enumerate(values))
+    labels = _encode_basis_labels(np.arange(dim**n), n, dim)
+    return dict(zip(labels, values))
 
 
 def count_tuple2dict(
@@ -2956,12 +3083,9 @@ def count_tuple2dict(
     out_int = {i: j for i, j in zip(indices, values) if i >= 0}
     if key == "int":
         return out_int
-    else:
-        out_str = {}
-        for k, v in out_int.items():
-            kn = np.base_repr(k, base=dim).zfill(n)
-            out_str[kn] = v
-        return out_str
+    index = np.array(list(out_int), dtype=np.int64)
+    labels = _encode_basis_labels(index, n, dim)
+    return dict(zip(labels, out_int.values()))
 
 
 @partial(arg_alias, alias_dict={"counts": ["shots"], "format": ["format_"]})
@@ -3092,7 +3216,8 @@ def sample2all(
     :type n: int
     :param format: see :py:func:`tensorcircuit.quantum.measurement_results`, defaults to "count_vector"
     :type format: str, optional
-    :param jittable: only applicable to count transformation in jax backend, defaults to False
+    :param jittable: if True, jax backend returns ``count_tuple`` padded to the fixed size ``d**n``
+        so that it can be jitted, defaults to False; ``count_vector`` is always jittable
     :type jittable: bool, optional
     :param dim: local dimension (2 for qubit; >2 for qudit), defaults to 2
     :type dim: Optional[int]
@@ -3108,29 +3233,36 @@ def sample2all(
         if format == "sample_bin":
             return sample
         if format == "count_dict_bin":
-            binary_strings = ["".join(map(str, shot)) for shot in sample]
-            return dict(Counter(binary_strings))
+            labels = _encode_basis_labels(backend.numpy(sample), n, dim)
+            return dict(Counter(labels))
         raise ValueError(f"n={n} is too large for measurement representaion: {format}")
 
     if len(backend.shape_tuple(sample)) == 1:
+        if format == "sample_bin":
+            return sample_int2bin(sample, n, dim=dim)
         sample_int = sample
-        sample_bin = sample_int2bin(sample, n, dim=dim)
     elif len(backend.shape_tuple(sample)) == 2:
+        if format == "sample_bin":
+            return sample
         sample_int = sample_bin2int(sample, n, dim=dim)
-        sample_bin = sample
     else:
         raise ValueError("unrecognized tensor shape for sample")
 
     if format == "sample_int":
         return sample_int
-    elif format == "sample_bin":
-        return sample_bin
+    elif format == "count_vector":
+        # the backend default integer dtype, as the counts of ``sample2count``
+        count_dtype = backend.dtype(backend.arange(1))
+        return backend.scatter(
+            backend.zeros([dim**n], dtype=count_dtype),
+            backend.reshape(sample_int, [-1, 1]),
+            backend.ones_like(sample_int, dtype=count_dtype),
+            mode="add",
+        )
     else:
         count_tuple = sample2count(sample_int, n, jittable=jittable, dim=dim)
         if format == "count_tuple":
             return count_tuple
-        elif format == "count_vector":
-            return count_s2d(count_tuple, n, dim=dim)
         elif format == "count_dict_bin":
             return count_tuple2dict(count_tuple, n, key="bin", dim=dim)
         elif format == "count_dict_int":

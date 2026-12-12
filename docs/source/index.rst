@@ -49,7 +49,7 @@ It is designed for researchers and engineers who demand **Speed, Flexibility, an
 
 
 .. important::
-   Please cite both software papers when using TensorCircuit or TensorCircuit-NG in your research: `TensorCircuit: a Quantum Software Framework for the NISQ Era <https://quantum-journal.org/papers/q-2023-02-02-912/>`_ (Quantum 7, 912 (2023), DOI: 10.22331/q-2023-02-02-912) and `TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation <https://arxiv.org/abs/2602.14167>`_ (arXiv:2602.14167, 2026). BibTeX information is provided by ``tc.cite()``.
+   Please cite both software papers when using TensorCircuit or TensorCircuit-NG in your research: `TensorCircuit: a Quantum Software Framework for the NISQ Era <https://quantum-journal.org/papers/q-2023-02-02-912/>`_ (Quantum 7, 912 (2023), DOI: 10.22331/q-2023-02-02-912) and `TensorCircuit-NG: A Universal, Composable, and Scalable Platform for Quantum Computing and Quantum Simulation <https://iopscience.iop.org/article/10.1088/2058-9565/aec6d4>`_ (Quantum Sci. Technol. 11, 0450h4 (2026), DOI: 10.1088/2058-9565/aec6d4). BibTeX information is provided by ``tc.cite()``.
 
 .. note::
    TensorCircuit-NG is the active continuation of TensorCircuit project.
@@ -245,6 +245,7 @@ The following documentation sections briefly introduce TensorCircuit-NG to the u
    reproduce.rst
    advance.rst
    tencirpauli.rst
+   jittor.rst
    faq.rst
    sharpbits.rst
    infras.rst

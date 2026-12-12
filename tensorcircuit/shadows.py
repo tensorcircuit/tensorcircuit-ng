@@ -93,18 +93,13 @@ def shadow_snapshots(
 
     def proj_measure(pauli_string: Tensor, st: Tensor) -> Tensor:
         c_ = Circuit(nq, inputs=psi)
+        parameters = backend.gather(angles, pauli_string)
         for i in range(nq):
             c_.r(  # type: ignore
                 i,
-                theta=backend.gather1d(
-                    backend.gather1d(angles, backend.gather1d(pauli_string, i)), 0
-                ),
-                alpha=backend.gather1d(
-                    backend.gather1d(angles, backend.gather1d(pauli_string, i)), 1
-                ),
-                phi=backend.gather1d(
-                    backend.gather1d(angles, backend.gather1d(pauli_string, i)), 2
-                ),
+                theta=parameters[i, 0],
+                alpha=parameters[i, 1],
+                phi=parameters[i, 2],
             )
         return c_.sample(batch=repeat, format="sample_bin", allow_state=True, status=st)
 
@@ -131,11 +126,16 @@ def local_snapshot_states(
     :return lss_states: shape = (ns, repeat, nq, 2, 2)
     :rtype: Tensor
     """
+    if sub is not None:
+        snapshots = slice_sub(backend.convert_to_tensor(snapshots), sub)
+        pauli_strings = backend.gather(
+            backend.convert_to_tensor(pauli_strings),
+            backend.convert_to_tensor(sub, dtype="int32"),
+            axis=-1,
+        )
     pauli_strings = backend.cast(pauli_strings, dtype="int32") - 1
     if len(pauli_strings.shape) < len(snapshots.shape):
-        pauli_strings = backend.tile(
-            pauli_strings[:, None, :], (1, snapshots.shape[1], 1)
-        )  # (ns, repeat, nq)
+        pauli_strings = pauli_strings[:, None, :]
 
     X_dm = backend.cast(
         backend.convert_to_tensor([[[1, 1], [1, 1]], [[1, -1], [-1, 1]]]) / 2,
@@ -152,16 +152,8 @@ def local_snapshot_states(
     )
     pauli_dm = backend.stack((X_dm, Y_dm, Z_dm), axis=0)  # (3, 2, 2, 2)
 
-    def dm(p: Tensor, s: Tensor) -> Tensor:
-        return backend.gather1d(backend.gather1d(pauli_dm, p), s)
-
-    v = backend.vmap(dm, vectorized_argnums=(0, 1))
-    vv = backend.vmap(v, vectorized_argnums=(0, 1))
-    vvv = backend.vmap(vv, vectorized_argnums=(0, 1))
-
-    lss_states = vvv(pauli_strings, snapshots)
-    if sub is not None:
-        lss_states = slice_sub(lss_states, sub)
+    indices = 2 * pauli_strings + backend.cast(snapshots, "int32")
+    lss_states = backend.gather(backend.reshape(pauli_dm, (6, 2, 2)), indices)
     return 3 * lss_states - backend.eye(2)[None, None, None, :, :]
 
 
@@ -170,8 +162,11 @@ def global_shadow_state(
     pauli_strings: Optional[Tensor] = None,
     sub: Optional[Sequence[int]] = None,
 ) -> Tensor:
-    r"""To generate the global shadow state from local snapshot states or snapshots and pauli strings.
-    This is the recommended implementation as it typically offers the best performance
+    """
+    Generate the global shadow state from local snapshot states or snapshots and Pauli strings.
+
+    The result always uses the complex dtype configured by ``tc.set_dtype``,
+    including when the local snapshot matrices are real.
 
     :param snapshots: shape = (ns, repeat, nq, 2, 2) or (ns, repeat, nq)
     :type: Tensor
@@ -198,17 +193,31 @@ def global_shadow_state(
             lss_states = snapshots  # (ns, repeat, nq, 2, 2)
 
     nq = lss_states.shape[2]
+    flat = backend.reshape(lss_states, (-1, nq, 2, 2))
+    flat = backend.cast(flat, dtypestr)
+    if nq == 1:
+        return backend.reshape(backend.mean(flat, axis=(0,)), (2, 2))
 
-    def tensor_prod(dms: Tensor) -> Tensor:
-        res = backend.gather1d(dms, 0)
-        for i in range(1, nq):
-            res = backend.kron(res, backend.gather1d(dms, i))
-        return res
+    def half_prod(dms: Tensor) -> Tensor:
+        acc = backend.reshape(dms[:, 0], (-1, 2, 2))
+        for i in range(1, backend.shape_tuple(dms)[1]):
+            acc = backend.reshape(
+                acc[:, :, None, :, None] * dms[:, i, None, :, None, :],
+                (-1, 2 ** (i + 1), 2 ** (i + 1)),
+            )
+        return backend.reshape(acc, (-1, 4 ** backend.shape_tuple(dms)[1]))
 
-    v = backend.vmap(tensor_prod, vectorized_argnums=0)
-    vv = backend.vmap(v, vectorized_argnums=0)
-    gss_states = vv(lss_states)
-    return backend.mean(gss_states, axis=(0, 1))
+    mid = nq // 2
+    dl, dr = 1 << mid, 1 << (nq - mid)
+    left = half_prod(flat[:, :mid])
+    right = half_prod(flat[:, mid:])
+    combined = backend.matmul(backend.transpose(left), right) / backend.cast(
+        backend.shape_tensor(flat)[0], dtypestr
+    )
+    return backend.reshape(
+        backend.transpose(backend.reshape(combined, (dl, dl, dr, dr)), (0, 2, 1, 3)),
+        (dl * dr, dl * dr),
+    )
 
 
 def expectation_ps_shadow(
@@ -586,10 +595,6 @@ def slice_sub(entirety: Tensor, sub: Sequence[int]) -> Tensor:
     if len(entirety.shape) < 3:
         entirety = entirety[:, None, :]
 
-    def slc(x: Tensor, idx: Tensor) -> Tensor:
-        return backend.gather1d(x, idx)
-
-    v = backend.vmap(slc, vectorized_argnums=(1,))
-    vv = backend.vmap(v, vectorized_argnums=(0,))
-    vvv = backend.vmap(vv, vectorized_argnums=(0,))
-    return vvv(entirety, backend.convert_to_tensor(sub))
+    return backend.gather(
+        entirety, backend.convert_to_tensor(sub, dtype="int32"), axis=2
+    )

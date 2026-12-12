@@ -26,6 +26,8 @@ Which specific figure or table from the paper needs to be reproduced?
 
 ## 3. Directory Structure Plan
 
+A reproduction here must stay small: one self-contained `main.py` of roughly under 300 lines that produces the target figure. A paper that needs more than that, or several modules, belongs in [TenCirLab](https://github.com/tensorcircuit/TenCirLab), the downstream layer for paper reproductions built on TensorCircuit-NG.
+
 To keep the repository organized, please strictly follow this folder structure:
 
 * **Proposed Folder Name:** `examples/reproduce_papers/<YYYY>_<keywords>/`

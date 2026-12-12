@@ -82,6 +82,18 @@ def test_count2vec():
     )
 
 
+def test_count_labels():
+    c = counts.count2vec({"0a": 2, "Z0": 3}, normalization=False, dim=36)
+    assert counts.vec2count(c, prune=True, dim=36) == {"0A": 2.0, "Z0": 3.0}
+    for label, dim in [("B1", 2), ("X6", 16), ("0b1", 2), (" 1", 2), ("12", 2)]:
+        with pytest.raises(ValueError):
+            counts.count2vec({label: 1}, dim=dim)
+    with pytest.raises(NotImplementedError):
+        counts.vec2count(np.ones(37), dim=37)
+    v = np.array([0, 1e-8, 0.5, 0], dtype=np.float32)
+    assert counts.vec2count(v, prune=True) == {"10": 0.5}
+
+
 def test_kl():
     a = {"00": 512, "11": 512}
     assert counts.kl_divergence(a, a) == 0
@@ -99,6 +111,17 @@ def test_kl_zero_key():
 def test_expectation():
     assert counts.expectation(d, [0, 1]) == -5 / 9
     assert counts.expectation(d, None, [[1, -1], [1, 0], [1, 1]]) == -5 / 9
+    assert counts.expectation(d, [0, 0, 2]) == counts.expectation(d, [0, 2])
+    dt = {tuple(int(b) for b in k): v for k, v in d.items()}
+    assert counts.expectation(dt, [0, 2]) == counts.expectation(d, [0, 2])
+
+
+def test_expectation_differentiable_counts(jaxb):
+    def f(p):
+        return counts.expectation({"0": p[0], "1": p[1]}, z=[0])
+
+    g = tc.backend.grad(f)(tc.backend.convert_to_tensor(np.array([0.3, 0.7])))
+    np.testing.assert_allclose(g, [1.4, -0.6], atol=1e-5)
 
 
 def test_plot_histogram():
@@ -447,3 +470,54 @@ def test_readout_expv_map():
     np.testing.assert_allclose(idea_value, mit_value, atol=3 * 1e-2)
     np.testing.assert_allclose(idea_value, mit_value1, atol=3 * 1e-2)
     np.testing.assert_allclose(idea_value, mit_value2, atol=3 * 1e-2)
+
+
+def test_readout_mit_rejects_repeated_measurements():
+    # e.g. a qubit measured twice in a circuit with mid-circuit measurements
+    mit = ReadoutMit(execute=run)
+    with pytest.raises(ValueError, match="more than once"):
+        mit.mapping_preprocess(
+            {"01": 50, "10": 50}, [0], positional_logical_mapping={0: 0, 1: 0}
+        )
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("zero_to_one, one_to_zero", [(2, 10), (1, 18)])
+def test_square_feasible_initial_point(zero_to_one, one_to_zero):
+    calibration = [
+        {"0": 100 - zero_to_one, "1": zero_to_one},
+        {"0": one_to_zero, "1": 100 - one_to_zero},
+    ]
+    mit = ReadoutMit(execute=lambda circuits, shots: calibration)
+    mit.cals_from_system([0], shots=100, method="local")
+    counts_in = {"0": 100 * one_to_zero, "1": 100 * zero_to_one}
+    corrected = mit.apply_correction(counts_in, [0], method="square")
+    np.testing.assert_allclose(
+        [corrected[k] for k in counts_in], list(counts_in.values())
+    )
+
+
+def test_square_ill_conditioned_calibration():
+    mit = ReadoutMit(execute=run)
+    matrix = np.array([[0.500005, 0.499995], [0.499995, 0.500005]])
+    mit.cal_qubits = [0]
+    mit.single_qubit_cals = [matrix]
+    expected = np.array([0.8, 0.2])
+    observed = matrix @ expected
+    corrected = mit.mitigate_probability(observed, method="square")
+    np.testing.assert_allclose(corrected, expected, atol=1e-7)
+    gradient = matrix.T @ (matrix @ corrected - observed)
+    np.testing.assert_allclose(corrected @ (gradient - gradient.min()), 0, atol=1e-12)
+
+
+def test_square_reports_iteration_limit():
+    mit = ReadoutMit(execute=run)
+    calibration = np.array([[0.55, 0.45], [0.45, 0.55]])
+    mit.cal_qubits = [0, 1, 2]
+    mit.single_qubit_cals = [calibration] * 3
+    weights = np.arange(1, 9, dtype=float) ** 2
+    observed = mit.get_matrix() @ (weights / weights.sum())
+    with pytest.warns(RuntimeWarning, match="simplex duality gap"):
+        corrected = mit.mitigate_probability(observed, method="square")
+    np.testing.assert_allclose(corrected.sum(), 1.0)
+    assert np.all(corrected >= 0.0)

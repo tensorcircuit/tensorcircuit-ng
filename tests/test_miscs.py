@@ -7,6 +7,7 @@ import warnings
 from functools import partial
 import numpy as np
 import tensorflow as tf
+import tensornetwork as tn
 import pytest
 from pytest_lazyfixture import lazy_fixture as lf
 
@@ -550,20 +551,23 @@ def test_jax_jitted_function_save_load_v2(backend, tmp_path):
     np.testing.assert_allclose(f_load(x), f(x), atol=1e-5)
 
 
-@pytest.mark.parametrize("backend", [lf("jaxb"), lf("tfb")])
+@pytest.mark.parametrize("backend", [lf("jaxb"), lf("tfb"), lf("torchb")])
 def test_qng_options(backend):
     def f(params):
-        c = tc.Circuit(1)
+        c = tc.Circuit(2)
         c.rx(0, theta=params[0])
+        c.ry(1, theta=params[1])
+        c.cnot(0, 1)
+        c.rz(1, theta=params[2])
         return c.state()
 
-    params = tc.backend.ones([1])
+    params = tc.backend.convert_to_tensor(np.array([0.1, 0.4, 0.9]))
     # test different options in qng to hit more lines
     qng_fn = experimental.qng(f, mode="fwd")
-    qng_fn(params)
+    fim = qng_fn(params)
 
     qng_fn2 = experimental.qng(f, mode="rev")
-    qng_fn2(params)
+    np.testing.assert_allclose(qng_fn2(params), fim, atol=1e-5)
 
     qng_fn3 = experimental.qng(f, kernel="dynamics", postprocess=None)
     qng_fn3(params)
@@ -617,6 +621,20 @@ def test_cons_extra(jaxb):
 
     assert g() == "complex128"
     assert tc.dtypestr == outer_dtype
+
+
+def test_get_subgraph_dangling():
+    a = tn.Node(np.ones([2, 2, 2]))
+    b = tn.Node(np.ones([2, 2, 2]))
+    c = tn.Node(np.ones([2, 2]))
+    a[0] ^ b[0]
+    b[1] ^ b[2]
+    a[1] ^ c[0]
+    nodes = [a, b]
+    expected = {a[1], a[2]}
+    assert tc.cons.get_subgraph_dangling(nodes) == expected
+    assert tc.cons.get_subgraph_dangling(nodes) == tn.get_subgraph_dangling(nodes)
+    assert tc.cons.get_subgraph_dangling([a, b, c]) == {a[2], c[1]}
 
 
 def test_ascii_art():
