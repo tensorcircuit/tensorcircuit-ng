@@ -513,6 +513,28 @@ def test_heisenberg_ham(backend):
     np.testing.assert_allclose(e[0], -11.2111, atol=1e-4)
 
 
+@pytest.mark.parametrize("backend", [lf("npb"), lf("jaxb")])
+def test_heisenberg_ham_edge_weight(backend):
+    n = 4
+    g = tc.templates.graphs.Line1D(n, edge_weight=[0.5, 2.0, -1.0, 0.3])
+    c = tc.Circuit(n)
+    for i in range(n):
+        c.rx(i, theta=0.3 + 0.4 * i)
+        c.ry(i, theta=0.7 - 0.2 * i)
+    for i in range(n - 1):
+        c.cnot(i, i + 1)
+    kws = dict(hzz=1.0, hxx=0.6, hyy=-0.4, hz=0.2, hx=0.1, hy=0.3)
+    expected = tc.templates.measurements.heisenberg_measurements(c, g, **kws)
+    h = tc.quantum.heisenberg_hamiltonian(g, sparse=False, **kws)
+    np.testing.assert_allclose(
+        tc.templates.measurements.operator_expectation(c, h), expected, atol=1e-5
+    )
+    h = tc.quantum.heisenberg_hamiltonian(g, sparse=True, **kws)
+    np.testing.assert_allclose(
+        tc.templates.measurements.sparse_expectation(c, h), expected, atol=1e-5
+    )
+
+
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
 def test_reduced_density_from_density(backend):
     n = 6

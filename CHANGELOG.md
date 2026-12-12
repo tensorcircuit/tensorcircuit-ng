@@ -22,6 +22,8 @@
 
 - `xygate`, `yxgate`, `yzgate` and `zygate` in `tensorcircuit.applications.layers` (and their layers) now rotate by exp(-iθP/2) like the other two-qubit Pauli gates; they used the opposite angle.
 
+- `tc.quantum.heisenberg_hamiltonian` now scales bond couplings by the graph edge `weight`, as `heisenberg_measurements` does.
+
 ## v1.11.0
 
 ### Changed
