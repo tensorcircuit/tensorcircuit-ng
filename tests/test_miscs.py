@@ -453,6 +453,35 @@ def test_parameter_shift_grad(backend):
     np.testing.assert_allclose(g_ad, g_ps, atol=1e-5)
 
 
+@pytest.mark.parametrize("backend", [lf("jaxb"), lf("tfb")])
+@pytest.mark.parametrize(
+    "ps_grad",
+    [experimental.parameter_shift_grad, experimental.parameter_shift_grad_v2],
+)
+@pytest.mark.parametrize("argnums", [1, (1, 0)])
+def test_parameter_shift_grad_argnums(backend, ps_grad, argnums):
+    def f(x, params):
+        c = tc.Circuit(2)
+        c.rx(0, theta=params[0])
+        c.ry(1, theta=params[1])
+        c.rz(1, theta=x[0])
+        c.rx(1, theta=x[1])
+        c.rzz(0, 1, theta=x[2])
+        return tc.backend.real(c.expectation_ps(z=[0, 1]))
+
+    x = tc.array_to_tensor(np.array([0.3, 0.4, 0.5]), dtype=tc.rdtypestr)
+    params = tc.array_to_tensor(np.array([0.1, 0.2]), dtype=tc.rdtypestr)
+
+    g_ad = tc.backend.grad(f, argnums=argnums)(x, params)
+    g_ps = ps_grad(f, argnums=argnums)(x, params)
+    if isinstance(argnums, int):
+        g_ad, g_ps = [g_ad], [g_ps]
+
+    assert len(g_ps) == len(g_ad)
+    for a, b in zip(g_ad, g_ps):
+        np.testing.assert_allclose(a, b, atol=1e-5)
+
+
 @pytest.mark.parametrize("backend", [lf("jaxb")])
 def test_parameter_shift_grad_v2(backend):
     # v2 is mainly for jax and supports randomness
