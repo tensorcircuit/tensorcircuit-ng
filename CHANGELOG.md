@@ -24,6 +24,8 @@
 
 - `tc.quantum.heisenberg_hamiltonian` now scales bond couplings by the graph edge `weight`, as `heisenberg_measurements` does.
 
+- `tc.experimental.parameter_shift_grad` and `parameter_shift_grad_v2` now work when `argnums` does not start at 0 or is not in increasing order, such as `argnums=1`; they raised `IndexError` or differentiated the wrong argument.
+
 ## v1.11.0
 
 ### Changed

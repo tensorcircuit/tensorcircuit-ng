@@ -303,14 +303,13 @@ def parameter_shift_grad(
     if jit is True:
         f = backend.jit(f)
 
-    if isinstance(argnums, int):
-        argnums = [argnums]
+    argnums = (argnums,) if isinstance(argnums, int) else tuple(argnums)
 
     vfs = [backend.vmap(f, vectorized_argnums=i) for i in argnums]
 
     def grad_f(*args: Any, **kws: Any) -> Any:
         grad_values = []
-        for i in argnums:  # type: ignore
+        for vf, i in zip(vfs, argnums):  # type: ignore
             shape = backend.shape_tuple(args[i])
             size = backend.sizen(args[i])
             onehot = backend.eye(size)
@@ -323,7 +322,7 @@ def parameter_shift_grad(
             nargs[i] = batched_arg + onehot
             nargs2 = list(args)
             nargs2[i] = batched_arg - onehot
-            r = (vfs[i](*nargs, **kws) - vfs[i](*nargs2, **kws)) / shifts[1]
+            r = (vf(*nargs, **kws) - vf(*nargs2, **kws)) / shifts[1]
             r = backend.reshape(r, shape)
             grad_values.append(r)
         if len(argnums) > 1:  # type: ignore
@@ -382,8 +381,7 @@ def parameter_shift_grad_v2(
     if jit is True:
         f = backend.jit(f)
 
-    if isinstance(argnums, int):
-        argnums = [argnums]
+    argnums = (argnums,) if isinstance(argnums, int) else tuple(argnums)
 
     if random_argnums is None:
         vfs = [backend.vmap(f, vectorized_argnums=i) for i in argnums]
@@ -396,7 +394,7 @@ def parameter_shift_grad_v2(
 
     def grad_f(*args: Any, **kws: Any) -> Any:
         grad_values = []
-        for i in argnums:  # type: ignore
+        for vf, i in zip(vfs, argnums):  # type: ignore
             shape = backend.shape_tuple(args[i])
             size = backend.sizen(args[i])
             onehot = backend.eye(size)
@@ -436,7 +434,7 @@ def parameter_shift_grad_v2(
                         else:
                             nargs[j] = args[j]
                             nargs2[j] = args[j]
-            r = (vfs[i](*nargs, **kws) - vfs[i](*nargs2, **kws)) / shifts[1]
+            r = (vf(*nargs, **kws) - vf(*nargs2, **kws)) / shifts[1]
             r = backend.reshape(r, shape)
             grad_values.append(r)
         if len(argnums) > 1:  # type: ignore
