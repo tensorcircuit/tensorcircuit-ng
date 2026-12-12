@@ -2573,6 +2573,38 @@ def test_mpo_preserves_small_static_operator_entries(jaxb, highp, symmetric):
     )
 
 
+def test_empty_block_contraction_in_vacuum_expectation(jaxb):
+    tnalg = tc.tnalg
+    spec = tnalg.MPSSpec.u1(nsites=2, total_charge=0, chi=1)
+    vacuum, _ = tnalg.product_state((0, 0), spec=spec, dtype=jnp.complex64)
+    table = np.stack([np.eye(2), np.diag([0.0, 1.0])])
+    _, build = tnalg.compile_mpo(
+        np.array([[1, 0]]), spec.physical_indices, operator_table=table
+    )
+    number = build(jnp.ones(1))
+    np.testing.assert_allclose(jax.jit(tnalg.expectation)(vacuum, number), 0.0)
+
+
+def test_batched_block_contraction_promotes_operands(jaxb, highp):
+    metadata = (((0, 0), (1, 1)), ((1, 1), (1, 1)))
+    plan = block_ops.prepare_contraction("ab,bc->ac", metadata, metadata)
+    left = jnp.array([[1j]], dtype=jnp.complex64)
+    right = jnp.array([[1.000000000001]], dtype=jnp.float64)
+    expected = jnp.tensordot(left, right, axes=1)
+    for block in jax.jit(plan)((left, left), (right, right)):
+        assert block.dtype == expected.dtype
+        np.testing.assert_array_equal(block, expected)
+
+
+def test_block_contraction_preserves_complex_products_in_real_output(jaxb):
+    metadata = (((0, 0), (1, 1)), ((1, 1), (1, 1)))
+    plan = block_ops.prepare_contraction("ab,bc->ac", metadata, metadata)
+    blocks = (jnp.array([[1.0]]), jnp.array([[1j]]))
+    for result, expected in zip(jax.jit(plan)(blocks, blocks), (1.0, -1.0)):
+        assert result.dtype == blocks[0].dtype
+        np.testing.assert_array_equal(result, [[expected]])
+
+
 def test_single_block_contraction_uses_true_dimensions_without_padding(
     jaxb, highp, monkeypatch
 ):
