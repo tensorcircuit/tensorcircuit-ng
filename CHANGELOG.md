@@ -16,6 +16,8 @@
 
 - Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
 
+- Batch fixed-layout MPO updates by block, reducing eager builder overhead in time-dependent tensor-network simulations.
+
 ### Fixed
 
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
