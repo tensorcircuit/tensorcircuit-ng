@@ -441,8 +441,10 @@ class StabilizerTCircuit(AbstractCircuit):
             tuple(sorted(pauli_dict.items())),
             len(self._extra_qir),
         )
-        if self._compiled_expectation is None or self._compiled_expectation[0] != key:
-            self._compiled_expectation = None
+        cached = self._compiled_expectation
+        if cached is not None and cached[0] == key:
+            _, prepared, param_names, compiled = cached
+        else:
             prepared = prepare_graph(
                 self,
                 sample_detectors=False,
@@ -460,8 +462,8 @@ class StabilizerTCircuit(AbstractCircuit):
                 key=lambda p: (p[0], int(p[1:])),
             )
             compiled = compile_scalar_graphs(graphs, param_names)
-            self._compiled_expectation = key, prepared, param_names, compiled
-        _, prepared, param_names, compiled = self._compiled_expectation
+            if not any(isinstance(x, jax.core.Tracer) for x in compiled):
+                self._compiled_expectation = key, prepared, param_names, compiled
 
         if prepared.num_error_bits == 0:
             vals = evaluate(compiled, jnp.zeros((1, 0), dtype=jnp.bool_))

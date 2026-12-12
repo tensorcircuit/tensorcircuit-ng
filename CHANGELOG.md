@@ -12,6 +12,8 @@
 
 ### Changed
 
+- Speed up repeated ZX Pauli expectations by reusing the most recent compiled program.
+
 - `tc.cite()` and the docs now cite the published TensorCircuit-NG whitepaper, Quantum Sci. Technol. 11, 0450h4 (2026).
 
 - Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
@@ -173,8 +175,6 @@
 - Reduce memory of Qiskit translation of initial states and controlled unitaries, readout error mitigation, MPS `QuVector` export, JAX SVD backward and Krylov time correlations by avoiding dense intermediates.
 
 - Speed up MPS sampling, Pauli string sum matrices and `U1Circuit.expectation_pss`, Clifford gates in `SparsePauliPropagationEngine`, classical-shadow expectations and finite-shot correlations, truncated free energies and Rényi entropies, and `QuOperator` network checks.
-
-- Speed up repeated ZX Pauli expectations by reusing the most recent compiled program.
 
 ## v1.10.0
 
