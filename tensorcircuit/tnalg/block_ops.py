@@ -36,6 +36,8 @@ class BlockContraction:
                     jnp.tensordot(left[0], right[0], self.axes), self.permutation
                 ),
             )
+        if not self.groups:
+            return ()
         dtype = jnp.result_type(left[0], right[0])
         l_axes = tuple(a + 1 for a in self.axes[0])
         r_axes = tuple(a + 1 for a in self.axes[1])
