@@ -453,6 +453,50 @@ def test_parameter_shift_grad(backend):
     np.testing.assert_allclose(g_ad, g_ps, atol=1e-5)
 
 
+@pytest.mark.parametrize("backend", [lf("jaxb"), lf("tfb")])
+@pytest.mark.parametrize(
+    "ps_grad",
+    [experimental.parameter_shift_grad, experimental.parameter_shift_grad_v2],
+)
+@pytest.mark.parametrize("argnums", [1, (1, 0)])
+def test_parameter_shift_grad_argnums(backend, ps_grad, argnums):
+    K = tc.backend
+
+    def f(x, params):
+        return K.sum(K.sin(x)) + K.sum(K.cos(params))
+
+    x = tc.array_to_tensor(np.array([0.3, 0.4]), dtype=tc.rdtypestr)
+    params = tc.array_to_tensor(np.array([0.1, 0.2]), dtype=tc.rdtypestr)
+
+    g_ad = K.grad(f, argnums=argnums)(x, params)
+    g_ps = ps_grad(f, argnums=argnums)(x, params)
+    np.testing.assert_allclose(g_ps, g_ad, atol=1e-5)
+
+    caller_argnums = [1, 0]
+    g_ps_list = ps_grad(f, argnums=caller_argnums)
+    caller_argnums.reverse()
+    np.testing.assert_allclose(
+        g_ps_list(x, params), K.grad(f, argnums=(1, 0))(x, params), atol=1e-5
+    )
+
+
+@pytest.mark.parametrize("backend", [lf("jaxb"), lf("tfb")])
+def test_parameter_shift_grad_v2_random_argnums_tuple(backend):
+    K = tc.backend
+
+    def f(x, params, noise):
+        return K.sum(K.sin(x)) + K.sum(K.cos(params)) * noise
+
+    x = tc.array_to_tensor(np.array([0.3, 0.4]), dtype=tc.rdtypestr)
+    params = tc.array_to_tensor(np.array([0.1, 0.2]), dtype=tc.rdtypestr)
+    noise = tc.array_to_tensor(np.ones([2, 2]), dtype=tc.rdtypestr)
+
+    g_ps = experimental.parameter_shift_grad_v2(f, argnums=1, random_argnums=(2,))(
+        x, params, noise
+    )
+    np.testing.assert_allclose(g_ps, -np.sin([0.1, 0.2]), atol=1e-5)
+
+
 @pytest.mark.parametrize("backend", [lf("jaxb")])
 def test_parameter_shift_grad_v2(backend):
     # v2 is mainly for jax and supports randomness
