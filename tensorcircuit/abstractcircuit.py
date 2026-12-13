@@ -173,7 +173,7 @@ class AbstractCircuit:
             )
 
         def apply_list(self: "AbstractCircuit", *index: int, **vars: Any) -> None:
-            if isinstance(index[0], int):
+            if isinstance(index[0], (int, np.integer)):
                 apply(self, *index, **vars)
             elif is_sequence(index[0]) or isinstance(index[0], range):
                 for i, ind in enumerate(zip(*index)):
@@ -239,7 +239,7 @@ class AbstractCircuit:
             )
 
         def apply_list(self: "AbstractCircuit", *index: int, **kws: Any) -> None:
-            if isinstance(index[0], int):
+            if isinstance(index[0], (int, np.integer)):
                 apply(self, *index, **kws)
             elif is_sequence(index[0]) or isinstance(index[0], range):
                 for ind in zip(*index):

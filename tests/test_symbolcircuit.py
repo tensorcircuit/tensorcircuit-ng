@@ -89,6 +89,14 @@ def test_replace_mps_inputs_rejected(npb, SymbolCircuit):
 # ── fixed gates ────────────────────────────────────────────────────────────────
 
 
+def test_numpy_integer_indices(SymbolCircuit):
+    sc = SymbolCircuit(2)
+    sc.h(np.int64(0))
+    sc.cnot(np.int64(0), np.int64(1))
+    sc.rx(np.int64(1), theta=sympy.Symbol("t"))
+    assert [d["name"] for d in sc.to_qir()] == ["h", "cnot", "rx"]
+
+
 def test_fixed_gates_recorded_in_qir(SymbolCircuit):
     sc = SymbolCircuit(2)
     sc.h(0)

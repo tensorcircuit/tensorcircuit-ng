@@ -115,6 +115,30 @@ def test_adjoint_gate_circuit():
     np.testing.assert_allclose(c.state(), np.array([0.0, -1.0j]))
 
 
+def test_numpy_integer_indices():
+    # NumPy integers, as from ``np.arange`` or ``rng.choice``, index qubits like ints
+    n = 3
+    c = tc.Circuit(n)
+    for i in np.arange(n):
+        c.h(i)
+    c.cx(np.int64(0), np.int32(2))
+    c.rz(np.int64(1), theta=0.3)
+    c.cx([np.int64(1)], [np.int64(2)])
+    c.rx([np.int64(0), 2], theta=[0.1, 0.2])
+
+    ref = tc.Circuit(n)
+    for i in range(n):
+        ref.h(i)
+    ref.cx(0, 2)
+    ref.rz(1, theta=0.3)
+    ref.cx([1], [2])
+    ref.rx([0, 2], theta=[0.1, 0.2])
+    np.testing.assert_allclose(c.state(), ref.state(), atol=1e-6)
+
+    # the circuits rebuilt from the QIR, which keeps the indices as given, accept them too
+    np.testing.assert_allclose(c.inverse().state(), ref.inverse().state(), atol=1e-6)
+
+
 @pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
 def test_jittable_measure(backend):
     @partial(tc.backend.jit, static_argnums=(2, 3))

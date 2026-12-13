@@ -26,6 +26,8 @@
 
 - `tc.experimental.parameter_shift_grad` and `parameter_shift_grad_v2` now work when `argnums` does not start at 0 or is not in increasing order, such as `argnums=1`; they raised `IndexError` or differentiated the wrong argument.
 
+- Circuit gate methods now accept NumPy integer qubit indices, such as `c.h(i)` for `i` in `np.arange(n)`; they raised `ValueError`.
+
 ## v1.11.0
 
 ### Changed
