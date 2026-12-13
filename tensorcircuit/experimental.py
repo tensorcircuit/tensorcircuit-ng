@@ -386,10 +386,13 @@ def parameter_shift_grad_v2(
     if random_argnums is None:
         vfs = [backend.vmap(f, vectorized_argnums=i) for i in argnums]
     else:
-        if isinstance(random_argnums, int):
-            random_argnums = [random_argnums]
+        random_argnums = (
+            (random_argnums,)
+            if isinstance(random_argnums, int)
+            else tuple(random_argnums)
+        )
         vfs = [
-            backend.vmap(f, vectorized_argnums=[i] + random_argnums) for i in argnums  # type: ignore
+            backend.vmap(f, vectorized_argnums=(i,) + random_argnums) for i in argnums
         ]
 
     def grad_f(*args: Any, **kws: Any) -> Any:
