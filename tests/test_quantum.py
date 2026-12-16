@@ -1672,7 +1672,8 @@ def test_sample_bin2int(backend):
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
-def test_PauliStringSum2MVP(backend):
+@pytest.mark.parametrize("grouped", [False, True])
+def test_PauliStringSum2MVP(backend, grouped):
     # Test 1: Compare with PauliStringSum2Dense for random Hamiltonian
     n = 4
     structures = [
@@ -1683,10 +1684,11 @@ def test_PauliStringSum2MVP(backend):
         [0, 2, 2, 3],  # Y1 Y2 Z3
         [2, 0, 0, 0],  # Y0 shares the X0 flip
         [1, 0, 3, 0],  # X0 Z2 shares the X0 flip
+        [1, 0, 3, 0],  # repeated Walsh frequency
     ]
-    weights = [0.5, -0.3, 1.2, 0.7, -0.9, 0.2j, -0.4]
+    weights = [0.5, -0.3, 1.2, 0.7, -0.9, 0.2j, -0.4, 0.15 - 0.2j]
 
-    mvp = qu.PauliStringSum2MVP(structures, weights)
+    mvp = qu.PauliStringSum2MVP(structures, weights, grouped=grouped)
     H_dense = qu.PauliStringSum2Dense(structures, weights)
 
     psi = np.random.randn(2**n) + 1j * np.random.randn(2**n)
@@ -1705,18 +1707,41 @@ def test_PauliStringSum2MVP(backend):
     )
 
     # Test 3: Empty structures
-    mvp_empty = qu.PauliStringSum2MVP([], [])
+    mvp_empty = qu.PauliStringSum2MVP([], [], grouped=grouped)
     result_empty = mvp_empty(psi)
     np.testing.assert_allclose(result_empty, tc.backend.zeros_like(psi), atol=1e-5)
 
     # Test 4: Identity-only term
     structures_id = [[0, 0, 0]]
     weights_id = [2.0]
-    mvp_id = qu.PauliStringSum2MVP(structures_id, weights_id)
+    mvp_id = qu.PauliStringSum2MVP(structures_id, weights_id, grouped=grouped)
     psi3 = np.array([1.0, 0, 0, 0, 0, 0, 0, 1.0]) + 0j
     psi3 = tc.backend.convert_to_tensor(psi3)
     result_id = mvp_id(psi3)
     np.testing.assert_allclose(result_id, 2.0 * psi3, atol=1e-5)
+
+
+def test_PauliStringSum2MVP_dynamic_weights(jaxb):
+    K = tc.backend
+    words = [[1, 0, 0], [2, 0, 3], [2, 0, 3], [0, 3, 0]]
+    mvp = qu.PauliStringSum2MVP(words)
+    psi = K.convert_to_tensor(np.arange(8) / 7 + 0.1j, dtype=tc.dtypestr)
+    terms = K.stack([qu.PauliStringSum2Dense([word], [1.0]) @ psi for word in words])
+
+    def loss(weights):
+        output = mvp(psi, weights)
+        return K.real(K.sum(K.conj(output) * output))
+
+    value_and_grad = K.jit(K.value_and_grad(loss))
+    for weights in [[0.3, -0.7, 0.2, 1.0], [1.0, 0.4, -0.2, -0.1]]:
+        w = K.convert_to_tensor(weights, dtype=tc.rdtypestr)
+        value, grad = value_and_grad(w)
+        expected = K.cast(w, tc.dtypestr) @ terms
+        np.testing.assert_allclose(mvp(psi, w), expected, atol=1e-6)
+        np.testing.assert_allclose(value, K.norm(expected) ** 2, atol=1e-6)
+        np.testing.assert_allclose(
+            grad, 2 * K.real(terms @ K.conj(expected)), atol=1e-6
+        )
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])

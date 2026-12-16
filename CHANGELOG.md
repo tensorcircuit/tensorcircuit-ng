@@ -10,6 +10,8 @@
 
 - Add backend methods `unstack` and `unstack_scalars`; splitting parameters once with `unstack_scalars` instead of indexing them at every gate can accelerate JAX jit compilation.
 
+- Add grouped Pauli-string application and dynamic coefficients to `tc.quantum.PauliStringSum2MVP`.
+
 ### Changed
 
 - `tc.cite()` and the docs now cite the published TensorCircuit-NG whitepaper, Quantum Sci. Technol. 11, 0450h4 (2026).
