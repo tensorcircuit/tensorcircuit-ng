@@ -3,6 +3,7 @@ Functional dense MPS state data and contractions.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Iterable, Iterator, Sequence, Tuple
 
 import jax
@@ -734,24 +735,69 @@ def as_mps(
     }
 
 
+def _block_buffer_dtype(*buffers: Any) -> Any:
+    """Promote all block buckets so the scan carry has a fixed dtype."""
+    return jnp.result_type(*jax.tree_util.tree_leaves(buffers))
+
+
+def _stack_block_sites(buffers: Any, sites: Sequence[int]) -> Tuple[Array, ...]:
+    """Stack corresponding blocks after unpacking each site once."""
+    return tuple(jnp.stack(blocks) for blocks in zip(*(buffers[s] for s in sites)))
+
+
+@lru_cache(maxsize=128)
+def _overlap_scan_step(layout: Any, dtype: Any) -> Any:
+    def step(
+        env: Tuple[Array, ...],
+        site_pair: Tuple[Tuple[Array, ...], Tuple[Array, ...]],
+    ) -> Tuple[Tuple[Array, ...], None]:
+        bra_blocks, ket_blocks = site_pair
+        updated = [
+            jnp.zeros((deg, deg), dtype=dtype) for deg in layout.indices[2].degeneracies
+        ]
+        for coordinate, bra, ket in zip(
+            layout.block_coordinates, bra_blocks, ket_blocks
+        ):
+            updated[coordinate[2]] = updated[coordinate[2]] + jnp.einsum(
+                "ab,apc,bpd->cd", env[coordinate[0]], jnp.conj(bra), ket
+            )
+        return tuple(updated), None
+
+    return step
+
+
 def _symmetric_overlap(left: MPSState, right: MPSState) -> Array:
     """
     Contract the charge-diagonal overlap environment without densification.
     """
     assert left.spec.site_layouts is not None
-    dtype = jnp.result_type(left.buffers[0][0], right.buffers[0][0])
+    dtype = _block_buffer_dtype(left.buffers, right.buffers)
     environment: Tuple[Array, ...] = (jnp.ones((1, 1), dtype=dtype),)
+    runs: list[tuple[Any, Any, list[int]]] = []
     for site, layout in enumerate(left.spec.site_layouts):
-        updated = [
-            jnp.zeros((d, d), dtype=dtype) for d in layout.indices[2].degeneracies
-        ]
-        for coordinate, bra, ket in zip(
-            layout.block_coordinates, left.buffers[site], right.buffers[site]
-        ):
-            updated[coordinate[2]] = updated[coordinate[2]] + jnp.einsum(
-                "ab,apc,bpd->cd", environment[coordinate[0]], jnp.conj(bra), ket
+        in_degs = tuple(layout.indices[0].degeneracies)
+        out_degs = tuple(layout.indices[2].degeneracies)
+        key = (layout.block_coordinates, layout.block_shapes, in_degs, out_degs)
+        if runs and runs[-1][0] == key and in_degs == out_degs:
+            runs[-1][2].append(site)
+        else:
+            runs.append((key, layout, [site]))
+
+    for _, layout, sites in runs:
+        step = _overlap_scan_step(layout, dtype)
+        if len(sites) == 1:
+            site = sites[0]
+            environment, _ = step(
+                environment, (left.buffers[site], right.buffers[site])
             )
-        environment = tuple(updated)
+        else:
+            bra = _stack_block_sites(left.buffers, sites)
+            ket = (
+                bra
+                if left.buffers is right.buffers
+                else _stack_block_sites(right.buffers, sites)
+            )
+            environment, _ = jax.lax.scan(step, environment, (bra, ket))
     return environment[0][0, 0]
 
 
