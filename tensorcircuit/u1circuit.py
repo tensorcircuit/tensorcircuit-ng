@@ -412,6 +412,16 @@ class U1Circuit(AbstractCircuit):
     def _get_swapped_info(self, i: int, j: int) -> Tuple[Tensor, Tensor]:
         """Get XOR difference and target indices for swapping qubits i and j."""
         bpi, bpj = self._bit_position(i), self._bit_position(j)
+        if isinstance(i, (int, np.integer)) and isinstance(j, (int, np.integer)):
+            # Static sites give a constant permutation during tracing.
+            basis = self._basis_np
+            diff_np = ((basis >> bpi) ^ (basis >> bpj)) & 1
+            swap_mask = (np.int64(1) << bpi) | (np.int64(1) << bpj)
+            indices_np = np.searchsorted(basis, basis ^ (diff_np * swap_mask))
+            return (
+                backend.convert_to_tensor(diff_np, dtype=self._idtypestr),
+                backend.convert_to_tensor(indices_np, dtype=self._idtypestr),
+            )
         bi = self._get_bit(i)
         bj = self._get_bit(j)
         diff = backend.bitwise_xor(bi, bj)

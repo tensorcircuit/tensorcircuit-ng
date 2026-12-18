@@ -1231,3 +1231,16 @@ def test_u1_operator_mvp(backend):
             [np.real(np.vdot(v, t @ v)) for t in terms],
             atol=1e-4,
         )
+
+
+def test_u1circuit_swap_dynamic_site(jaxb):
+    @tc.backend.jit
+    def swap(site):
+        circuit = U1Circuit(3, 1, filled=[0])
+        circuit.swap(0, site)
+        return circuit.to_dense()
+
+    for site in [1, 2]:
+        expected = np.zeros(8)
+        expected[1 << (2 - site)] = 1
+        np.testing.assert_allclose(swap(tc.backend.convert_to_tensor(site)), expected)
