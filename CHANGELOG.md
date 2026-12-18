@@ -10,7 +10,7 @@
 
 - Add backend methods `unstack` and `unstack_scalars`; splitting parameters once with `unstack_scalars` instead of indexing them at every gate can accelerate JAX jit compilation.
 
-- Add grouped Pauli-string application and dynamic coefficients to `tc.quantum.PauliStringSum2MVP`.
+- Add the opt-in `diagonal_method="walsh"` to `tc.quantum.PauliStringSum2MVP` for building the Z/I diagonal.
 
 ### Changed
 

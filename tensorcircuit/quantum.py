@@ -2398,43 +2398,31 @@ def Lindblad2PauliStringSum(
 
 def PauliStringSum2MVP(
     structures: Sequence[Sequence[int]],
-    weights: Optional[Sequence[float]] = None,
+    weights: Sequence[float],
     *,
-    grouped: bool = False,
-) -> Callable[..., Tensor]:
+    diagonal_method: str = "sum",
+) -> Callable[[Tensor], Tensor]:
     """
     Generate a matrix-vector product function for a given Pauli string sum.
-    The returned function ``mvp(psi)`` computes ``sum(w_i * P_i * psi)``.
-    By default, pure Z/I terms are merged into one diagonal and the remaining
-    terms are applied individually with backend flips and broadcasting.
-    With ``grouped=True``, a Walsh-Hadamard transform merges the row weights
-    for terms with the same X/Y flip axes. Each group then applies one flip
-    and multiply. A group with Z/Y support on k qubits stores ``2**k`` row
-    weights, so grouping is best suited to terms sharing a flip and compact
-    Z/Y support.
+    The returned function `mvp(psi)` computes sum(w_i * P_i * psi).
+    Pure Z/I terms are merged into one precomputed diagonal; each remaining term
+    is applied with backend flips (for X/Y) and broadcasting (for Z/Y phases),
+    avoiding explicit matrix construction. Applying flips before phases lets
+    compiled backends reuse flips shared by multiple terms.
 
-    Omit ``weights`` to prepare the grouped structure once and get a function
-    ``mvp(psi, weights)`` that accepts a differentiable coefficient vector.
-    In this form, the row weights are computed at each call. Pass fixed weights
-    at construction with ``grouped=True`` to reuse the computed row weights,
-    for example across Krylov steps. Both forms follow TensorCircuit's
-    configured complex dtype.
-
-    :param structures: Static list of Pauli strings, e.g. [[1, 0, 3], [0, 2, 0]] for X0 Z2 and Y1.
+    :param structures: List of Pauli strings, e.g. [[1, 0, 3], [0, 2, 0]] for X0 Z2 and Y1.
         (0: I, 1: X, 2: Y, 3: Z)
     :type structures: Sequence[Sequence[int]]
-    :param weights: One coefficient per Pauli string, as a sequence or a
-        backend tensor. When omitted, supply the coefficients to the MVP.
-    :type weights: Optional[Sequence[float]]
-    :param grouped: Use grouped application when passing fixed weights.
-    :type grouped: bool
+    :param weights: One coefficient per Pauli string, as a sequence or backend tensor.
+    :type weights: Sequence[float]
+    :param diagonal_method: Use ``"sum"`` (default) to sum the Z/I terms directly,
+        or ``"walsh"`` to scatter their coefficients into a length-``2**n`` vector
+        and apply a fast Walsh-Hadamard transform. Walsh can speed up diagonal
+        construction when many Z/I terms have runtime coefficients. Direct
+        summation can be faster for a small number of Z/I terms.
+    :type diagonal_method: str
     :return: MVP function taking wavefunction (shape [2**n] or [2]*n) and returning the same shape.
-    :rtype: Callable[..., Tensor]
-
-    .. code-block:: python
-
-        mvp = tc.backend.jit(tc.quantum.PauliStringSum2MVP([[1, 0], [2, 3]]))
-        result = mvp(psi, coefficients)
+    :rtype: Callable[[Tensor], Tensor]
 
     .. note::
         For a Rust-native Pauli matrix-vector product implementation for
@@ -2443,15 +2431,8 @@ def PauliStringSum2MVP(
         support extends beyond qubit Pauli strings to fermionic, bosonic,
         qudit, and hybrid operators.
     """
-    if grouped or weights is None:
-        bind_weights = _pauli_grouped_mvp(structures)
-        if weights is not None:
-            return bind_weights(weights)
-
-        def dynamic_mvp(psi: Tensor, weights: Tensor) -> Tensor:
-            return bind_weights(weights)(psi)
-
-        return dynamic_mvp
+    if diagonal_method not in ("sum", "walsh"):
+        raise ValueError("diagonal_method must be 'sum' or 'walsh'.")
 
     if not structures:
 
@@ -2511,10 +2492,21 @@ def PauliStringSum2MVP(
                 for i in diagonal_terms
             ]
         )
-        _, _, values = _pauli_sum_diagonals(
-            [structures[i] for i in diagonal_terms], diag_w, False
-        )
-        diagonal = backend.reshape(values[0], (2,) * n)
+        diag_words = [structures[i] for i in diagonal_terms]
+        if diagonal_method == "walsh":
+            # The mask of qubit 0 is the most significant bit.
+            positions = 1 << np.arange(n - 1, -1, -1, dtype=np.int64)
+            masks = (np.asarray(diag_words) == 3) @ positions
+            coefficients = backend.scatter(
+                backend.zeros([1 << n], dtype=dtypestr),
+                backend.convert_to_tensor(masks.astype(np.int32).reshape(-1, 1)),
+                diag_w,
+                mode="add",
+            )
+            diagonal = backend.reshape(_fwht(coefficients), (2,) * n)
+        else:
+            _, _, values = _pauli_sum_diagonals(diag_words, diag_w, False)
+            diagonal = backend.reshape(values[0], (2,) * n)
 
     def mvp(psi: Tensor) -> Tensor:
         psi_shape = backend.shape_tuple(psi)
@@ -2585,80 +2577,6 @@ def PauliStringSum2Dense(
 # by PauliStringSum2COO / PauliStringSum2CSR / PauliStringSum2Dense.
 
 _PAULI_Y_PHASES = np.array([1, -1j, -1, 1j])
-
-
-def _pauli_grouped_mvp(
-    structures: Sequence[Sequence[int]],
-) -> Callable[[Tensor], Callable[[Tensor], Tensor]]:
-    """Prepare the static flip groups and their compact Walsh indices."""
-    if len(structures) == 0:
-
-        def zero_mvp(_: Tensor) -> Callable[[Tensor], Tensor]:
-            return backend.zeros_like
-
-        return zero_mvp
-
-    words = np.asarray(structures)
-    n = words.shape[1]
-    y = words == 2
-    z = y | (words == 3)
-    phases = _PAULI_Y_PHASES[y.sum(axis=1) % 4]
-
-    flip_groups: Dict[Tuple[int, ...], List[int]] = {}
-    for i, flips in enumerate(y | (words == 1)):
-        axes = tuple(np.flatnonzero(flips).tolist())
-        flip_groups.setdefault(axes, []).append(i)
-
-    groups = []
-    for axes, terms in flip_groups.items():
-        masks = z[terms]
-        support = masks.any(axis=0)
-        k = int(support.sum())
-        positions = 1 << np.arange(k - 1, -1, -1, dtype=np.int32)
-        frequencies = (masks[:, support] @ positions).reshape(-1, 1)
-        groups.append(
-            (
-                axes,
-                tuple(2 if active else 1 for active in support),
-                1 << k,
-                np.asarray(terms, dtype=np.int32),
-                frequencies,
-                phases[terms],
-            )
-        )
-
-    def bind_weights(weights: Tensor) -> Callable[[Tensor], Tensor]:
-        if isinstance(weights, Sequence):
-            weights = backend.stack(
-                [backend.convert_to_tensor(w, dtype=dtypestr) for w in weights]
-            )
-        else:
-            weights = backend.convert_to_tensor(weights, dtype=dtypestr)
-        diagonals = []
-        for axes, shape, size, terms, frequencies, phase in groups:
-            coefficients = backend.gather1d(
-                weights, backend.convert_to_tensor(terms)
-            ) * backend.convert_to_tensor(phase.astype(npdtype))
-            values = backend.scatter(
-                backend.zeros([size], dtype=dtypestr),
-                backend.convert_to_tensor(frequencies),
-                coefficients,
-                mode="add",
-            )
-            diagonals.append((axes, backend.reshape(_fwht(values), shape)))
-
-        def mvp(psi: Tensor) -> Tensor:
-            original_shape = backend.shape_tuple(psi)
-            state = backend.reshape(backend.cast(psi, dtypestr), (2,) * n)
-            result = backend.zeros_like(state)
-            for axes, diagonal in diagonals:
-                flipped = backend.flip(state, axes) if axes else state
-                result = result + diagonal * flipped
-            return backend.reshape(result, original_shape)
-
-        return mvp
-
-    return bind_weights
 
 
 def _pauli_parity_signs(b: Any, rows: Tensor, zmask: Any, n: int) -> Tensor:
