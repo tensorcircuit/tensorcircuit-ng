@@ -112,20 +112,27 @@ def compile_tebd_gates(
         if len(support) > 2 or (len(support) == 2 and support[1] != support[0] + 1):
             raise ValueError("TEBD supports only onsite and nearest-neighbor strings")
         supports.append(support)
-    table_arrays = tuple(jnp.asarray(table) for table in site_tables)
-    code_array = jnp.asarray(codes, dtype=jnp.int32)
-    coefficient_array = jnp.asarray(coefficient_indices, dtype=jnp.int32)
-    onsite_terms = tuple(
-        tuple(term for term, support in enumerate(supports) if support == (site,))
-        for site in range(nsites)
-    )
-    bond_terms = tuple(
-        tuple(
-            term for term, support in enumerate(supports) if support == (site, site + 1)
-        )
-        for site in range(nsites - 1)
-    )
-    identity_terms = tuple(term for term, support in enumerate(supports) if not support)
+    d = physical_dims[0]
+    onsite_mats, onsite_cidx, onsite_seg = [], [], []
+    bond_mats, bond_cidx, bond_seg = [], [], []
+    for term, support in enumerate(supports):
+        site = support[0] if support else 0
+        op = site_tables[site][codes[term, site]]
+        if len(support) < 2:
+            onsite_mats.append(op)
+            onsite_cidx.append(coefficient_indices[term])
+            onsite_seg.append(site)
+        else:
+            neighbor = site_tables[site + 1][codes[term, site + 1]]
+            bond_mats.append(np.einsum("ab,cd->acbd", op, neighbor))
+            bond_cidx.append(coefficient_indices[term])
+            bond_seg.append(site)
+    onsite_basis = jnp.asarray(np.stack(onsite_mats)) if onsite_mats else None
+    onsite_seg_arr = jnp.asarray(onsite_seg, dtype=jnp.int32)
+    onsite_c_arr = jnp.asarray(onsite_cidx, dtype=jnp.int32)
+    bond_basis = jnp.asarray(np.stack(bond_mats)) if bond_mats else None
+    bond_seg_arr = jnp.asarray(bond_seg, dtype=jnp.int32)
+    bond_c_arr = jnp.asarray(bond_cidx, dtype=jnp.int32)
 
     def build_gates(weights: Array) -> GeneratorTree:
         """
@@ -139,43 +146,30 @@ def compile_tebd_gates(
         weights = jnp.asarray(weights)
         if weights.ndim != 1 or weights.shape[0] != ncoefficients:
             raise ValueError(f"weights must have shape ({ncoefficients},)")
-        dtype = jnp.result_type(weights, table_arrays[0])
-        local_operators = jnp.stack(
-            tuple(
-                jnp.take(table_array, code_array[:, site], axis=0)
-                for site, table_array in enumerate(table_arrays)
-            ),
-            axis=1,
+        dtype = jnp.result_type(weights, table.dtype)
+        w = jnp.asarray(weights, dtype=dtype)
+        onsite_sum = (
+            jax.ops.segment_sum(
+                w[onsite_c_arr, None, None] * jnp.asarray(onsite_basis, dtype=dtype),
+                onsite_seg_arr,
+                num_segments=nsites,
+            )
+            if onsite_basis is not None
+            else jnp.zeros((nsites, d, d), dtype=dtype)
         )
-        term_weights = jnp.take(weights, coefficient_array, axis=0)
-        onsite = []
-        for site, term_indices in enumerate(onsite_terms):
-            generator = jnp.zeros(
-                (physical_dims[site], physical_dims[site]), dtype=dtype
+        bond_sum = (
+            jax.ops.segment_sum(
+                w[bond_c_arr, None, None, None, None]
+                * jnp.asarray(bond_basis, dtype=dtype),
+                bond_seg_arr,
+                num_segments=nsites - 1,
             )
-            for term in term_indices:
-                generator = generator + term_weights[term] * local_operators[term, site]
-            if site == 0:
-                for term in identity_terms:
-                    generator = (
-                        generator + term_weights[term] * local_operators[term, site]
-                    )
-            onsite.append(generator)
-        bonds = []
-        for site, term_indices in enumerate(bond_terms):
-            dimension = physical_dims[site]
-            generator = jnp.zeros(
-                (dimension, dimension, dimension, dimension), dtype=dtype
-            )
-            for term in term_indices:
-                product = jnp.einsum(
-                    "ab,cd->acbd",
-                    local_operators[term, site],
-                    local_operators[term, site + 1],
-                )
-                generator = generator + term_weights[term] * product
-            bonds.append(generator)
-        return tuple(onsite), tuple(bonds)
+            if bond_basis is not None
+            else jnp.zeros((nsites - 1, d, d, d, d), dtype=dtype)
+        )
+        return tuple(onsite_sum[s] for s in range(nsites)), tuple(
+            bond_sum[b] for b in range(nsites - 1)
+        )
 
     return GateSpec(physical_dims), build_gates
 
