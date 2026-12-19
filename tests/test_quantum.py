@@ -1672,7 +1672,8 @@ def test_sample_bin2int(backend):
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
-def test_PauliStringSum2MVP(backend):
+@pytest.mark.parametrize("diagonal_method", ["sum", "walsh"])
+def test_PauliStringSum2MVP(backend, diagonal_method):
     # Test 1: Compare with PauliStringSum2Dense for random Hamiltonian
     n = 4
     structures = [
@@ -1683,10 +1684,11 @@ def test_PauliStringSum2MVP(backend):
         [0, 2, 2, 3],  # Y1 Y2 Z3
         [2, 0, 0, 0],  # Y0 shares the X0 flip
         [1, 0, 3, 0],  # X0 Z2 shares the X0 flip
+        [0, 0, 3, 0],  # repeated Z2
     ]
-    weights = [0.5, -0.3, 1.2, 0.7, -0.9, 0.2j, -0.4]
+    weights = [0.5, -0.3, 1.2, 0.7, -0.9, 0.2j, -0.4, 0.15 - 0.2j]
 
-    mvp = qu.PauliStringSum2MVP(structures, weights)
+    mvp = qu.PauliStringSum2MVP(structures, weights, diagonal_method=diagonal_method)
     H_dense = qu.PauliStringSum2Dense(structures, weights)
 
     psi = np.random.randn(2**n) + 1j * np.random.randn(2**n)
@@ -1705,14 +1707,16 @@ def test_PauliStringSum2MVP(backend):
     )
 
     # Test 3: Empty structures
-    mvp_empty = qu.PauliStringSum2MVP([], [])
+    mvp_empty = qu.PauliStringSum2MVP([], [], diagonal_method=diagonal_method)
     result_empty = mvp_empty(psi)
     np.testing.assert_allclose(result_empty, tc.backend.zeros_like(psi), atol=1e-5)
 
     # Test 4: Identity-only term
     structures_id = [[0, 0, 0]]
     weights_id = [2.0]
-    mvp_id = qu.PauliStringSum2MVP(structures_id, weights_id)
+    mvp_id = qu.PauliStringSum2MVP(
+        structures_id, weights_id, diagonal_method=diagonal_method
+    )
     psi3 = np.array([1.0, 0, 0, 0, 0, 0, 0, 1.0]) + 0j
     psi3 = tc.backend.convert_to_tensor(psi3)
     result_id = mvp_id(psi3)
@@ -1777,11 +1781,14 @@ def test_PauliStringSum2MVP_weight_dtype(tfb):
     np.testing.assert_allclose(qu.PauliStringSum2MVP([[1]], [w])(psi), [1.0, 0.5])
 
 
-def test_PauliStringSum2MVP_torch_weight_grad(torchb):
+@pytest.mark.parametrize("diagonal_method", ["sum", "walsh"])
+def test_PauliStringSum2MVP_torch_weight_grad(torchb, diagonal_method):
     import torch
 
     w = torch.tensor([0.7, 0.3], requires_grad=True)
-    mvp = qu.PauliStringSum2MVP([[3, 0], [1, 3]], [w[0], w[1]])
+    mvp = qu.PauliStringSum2MVP(
+        [[3, 0], [1, 3]], [w[0], w[1]], diagonal_method=diagonal_method
+    )
     psi = torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=torch.complex64)
     torch.real(mvp(psi)).sum().backward()
     # Z0 gives [1, 2, -3, -4]; X0 Z1 gives [3, -4, 1, -2]

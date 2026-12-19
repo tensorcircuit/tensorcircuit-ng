@@ -2399,6 +2399,8 @@ def Lindblad2PauliStringSum(
 def PauliStringSum2MVP(
     structures: Sequence[Sequence[int]],
     weights: Sequence[float],
+    *,
+    diagonal_method: str = "sum",
 ) -> Callable[[Tensor], Tensor]:
     """
     Generate a matrix-vector product function for a given Pauli string sum.
@@ -2411,8 +2413,14 @@ def PauliStringSum2MVP(
     :param structures: List of Pauli strings, e.g. [[1, 0, 3], [0, 2, 0]] for X0 Z2 and Y1.
         (0: I, 1: X, 2: Y, 3: Z)
     :type structures: Sequence[Sequence[int]]
-    :param weights: List of weights for each Pauli string.
+    :param weights: One coefficient per Pauli string, as a sequence or backend tensor.
     :type weights: Sequence[float]
+    :param diagonal_method: Use ``"sum"`` (default) to sum the Z/I terms directly,
+        or ``"walsh"`` to scatter their coefficients into a length-``2**n`` vector
+        and apply a fast Walsh-Hadamard transform. Walsh can speed up diagonal
+        construction when many Z/I terms have runtime coefficients. Direct
+        summation can be faster for a small number of Z/I terms.
+    :type diagonal_method: str
     :return: MVP function taking wavefunction (shape [2**n] or [2]*n) and returning the same shape.
     :rtype: Callable[[Tensor], Tensor]
 
@@ -2423,6 +2431,9 @@ def PauliStringSum2MVP(
         support extends beyond qubit Pauli strings to fermionic, bosonic,
         qudit, and hybrid operators.
     """
+    if diagonal_method not in ("sum", "walsh"):
+        raise ValueError("diagonal_method must be 'sum' or 'walsh'.")
+
     if not structures:
 
         def mvp_identity(psi: Tensor) -> Tensor:
@@ -2481,10 +2492,21 @@ def PauliStringSum2MVP(
                 for i in diagonal_terms
             ]
         )
-        _, _, values = _pauli_sum_diagonals(
-            [structures[i] for i in diagonal_terms], diag_w, False
-        )
-        diagonal = backend.reshape(values[0], (2,) * n)
+        diag_words = [structures[i] for i in diagonal_terms]
+        if diagonal_method == "walsh":
+            # The mask of qubit 0 is the most significant bit.
+            positions = 1 << np.arange(n - 1, -1, -1, dtype=np.int64)
+            masks = (np.asarray(diag_words) == 3) @ positions
+            coefficients = backend.scatter(
+                backend.zeros([1 << n], dtype=dtypestr),
+                backend.convert_to_tensor(masks.astype(np.int32).reshape(-1, 1)),
+                diag_w,
+                mode="add",
+            )
+            diagonal = backend.reshape(_fwht(coefficients), (2,) * n)
+        else:
+            _, _, values = _pauli_sum_diagonals(diag_words, diag_w, False)
+            diagonal = backend.reshape(values[0], (2,) * n)
 
     def mvp(psi: Tensor) -> Tensor:
         psi_shape = backend.shape_tuple(psi)
