@@ -19,7 +19,6 @@ from ..compiler.simple_compiler import simple_compile
 from ..symbolcircuit import SymbolCircuit
 from .apis import submit_task, get_device
 from .abstraction import Device
-from .compilers import Unsupported, get_compiler, selected_compiler
 
 logger = logging.getLogger(__name__)
 Tensor = Any
@@ -86,10 +85,8 @@ def sample_expectation_ps(
     """
     Deprecated, please use :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`.
     """
-    logger.warning(
-        "This method is deprecated and not maintained, \
-        please use `tensorcircuit.cloud.wrapper.batch_expectation_ps` instead"
-    )
+    logger.warning("This method is deprecated and not maintained, \
+        please use `tensorcircuit.cloud.wrapper.batch_expectation_ps` instead")
     c1 = Circuit.from_qir(c.to_qir())
     if x is None:
         x = []
@@ -172,28 +169,6 @@ def _flatten(x: Any) -> Tuple[List[Any], Tuple[int, ...]]:
     # the leaves of a nested list in order, and its shape
     leaves, treedef = backend.tree_flatten(x)
     return leaves, np.shape(backend.tree_unflatten(treedef, list(range(len(leaves)))))
-
-
-def _registered_compile_func(
-    properties: Dict[str, Any], fallback: Callable[[], Any]
-) -> Any:
-    # the compile_func of the selected compiler, falling back to the one by
-    # ``fallback`` for a circuit it does not compile; None for qiskit
-    entry = get_compiler()
-    if entry is None or entry.circuit is None:
-        return None
-    f = entry.circuit(properties)
-
-    def compile_func(c: Circuit) -> Tuple[Circuit, Dict[str, Any]]:
-        try:
-            return f(c)  # type: ignore
-        except Unsupported as e:
-            logger.info(
-                "compiled with qiskit instead of %s: %s", selected_compiler(), e
-            )
-            return fallback()(c)  # type: ignore
-
-    return compile_func
 
 
 def batch_expectation_ps(
@@ -351,6 +326,15 @@ def batch_expectation_ps(
     if isinstance(device, str):
         device = get_device(device)
 
+    if info is None and compile_func is None and device.provider.name == "lqcloud":
+        from .lqcloud import _compilers
+
+        if _compilers["circuit"] is not None:
+            try:
+                c, info = _compilers["circuit"](device.list_properties())(c)
+                mapping = info["logical_physical_mapping"]
+            except NotImplementedError as e:
+                logger.info("compiled with qiskit: %s", e)
     if info is None:
         if compile_func is None:
             try:
@@ -363,25 +347,17 @@ def batch_expectation_ps(
                 )
                 compile_func = DefaultCompiler()
             else:
-
-                def qiskit_func() -> Any:
-                    if "bits" in properties and "links" in properties:
-                        try:
-                            return DefaultCompiler(properties=properties)
-                        except ValueError:
-                            logger.warning(
-                                "no qubit with known errors on %r, compiling on the "
-                                "topology only",
-                                getattr(device, "name", device),
-                            )
-                    return DefaultCompiler({"coupling_map": device.topology()})
-
-                compile_func = None
-                # registered compilers target the LQCloud native gates only
-                if device.provider.name == "lqcloud":
-                    compile_func = _registered_compile_func(properties, qiskit_func)
+                if "bits" in properties and "links" in properties:
+                    try:
+                        compile_func = DefaultCompiler(properties=properties)
+                    except ValueError:
+                        logger.warning(
+                            "no qubit with known errors on %r, compiling on the "
+                            "topology only",
+                            getattr(device, "name", device),
+                        )
                 if compile_func is None:
-                    compile_func = qiskit_func()
+                    compile_func = DefaultCompiler({"coupling_map": device.topology()})
         c, info = compile_func(c)  # type: ignore
         mapping = info.get("logical_physical_mapping") or mapping  # type: ignore
     info = dict(info, logical_physical_mapping=mapping)  # type: ignore

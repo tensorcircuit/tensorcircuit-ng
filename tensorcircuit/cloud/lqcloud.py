@@ -11,7 +11,6 @@ import logging
 import requests
 
 from .abstraction import Device, sep, Task
-from .compilers import Unsupported, get_compiler, selected_compiler
 from .config import lqcloud_base_url
 from .utils import SubmissionRejected, SubmissionUnknown
 from ..abstractcircuit import AbstractCircuit
@@ -346,6 +345,58 @@ def _native_instructions(
     return [op for op in ops if op["qubits"]], dropped
 
 
+# the external compilers by set_compiler, None for qiskit
+_compilers: Dict[str, Any] = {"native": None, "circuit": None}
+
+
+def set_compiler(native: Any = None, circuit: Any = None) -> None:
+    """
+    Compile with external compilers instead of qiskit, or with qiskit again if None.
+    ``native(circuit, properties, compiling, compiled_options)`` returns the program
+    for :py:func:`compile_circuit`: ``instructions`` ending with a barrier and the
+    terminal measurements, ``n_clbits``, and the ``compiler`` record kept in the
+    compilation and the task store. ``circuit(properties)`` returns the
+    ``compile_func`` of :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`.
+    Both raise ``NotImplementedError`` for a circuit compiled with qiskit instead,
+    with the reason in ``compiler["fallback"]``.
+    """
+    _compilers.update(native=native, circuit=circuit)
+
+
+def _external_compilation(
+    program: Dict[str, Any], properties: Dict[str, Any], shots: int, compiling: bool
+) -> Dict[str, Any]:
+    ops, n = program["instructions"], program["n_clbits"]
+    links = {tuple(sorted(link)) for link in properties["links"]}
+    if ops[-n - 1]["name"] != "barrier" or sorted(
+        op["clbits"][0] for op in ops[-n:] if op["name"] == "measure"
+    ) != list(range(n)):
+        raise ValueError("Expected a barrier then one measurement per classical bit")
+    # the native gates of compile_circuit, and the instructions it emits besides
+    allowed = {*_lq_gates.values(), "delay", "barrier", "measure"}
+    for op in ops:
+        if (
+            op["name"] not in allowed
+            or not set(op["qubits"]) <= set(properties["bits"])
+            or (op["name"] == "cz" and tuple(sorted(op["qubits"])) not in links)
+        ):
+            raise ValueError("Instruction %s not native on the device" % op)
+    qubits = sorted({q for op in ops if op["name"] != "barrier" for q in op["qubits"]})
+    return {
+        "schema_version": compilation_schema_version,
+        "shots": shots,
+        "physical_qubits": qubits,
+        "n_clbits": n,
+        "instructions": ops,
+        "windows": [{"kind": "final", "records": list(range(n))}],
+        "dropped_resets": [],
+        "two_state_readout": _two_state(properties),
+        "compiler": dict(program["compiler"], compiling=compiling),
+        "calibration_time": properties["calibration_time"],
+        "calibration": _calibration(properties, ops, qubits),
+    }
+
+
 def compile_circuit(
     circuit: AbstractCircuit,
     properties: Dict[str, Any],
@@ -353,7 +404,6 @@ def compile_circuit(
     compiling: bool = True,
     compiled_options: Optional[Dict[str, Any]] = None,
     noise_aware: bool = True,
-    compiler: Optional[str] = None,
 ) -> Tuple[Dict[int, int], Dict[str, Any]]:
     """
     Compile the circuit locally into native gates on the physical qubits of the
@@ -400,13 +450,6 @@ def compile_circuit(
         the errors of the qubits and couplers used are kept in the compilation,
         defaults to True
     :type noise_aware: bool, optional
-    :param compiler: the name of a compiler registered by
-        :py:func:`tensorcircuit.cloud.compilers.register_compiler` to choose the
-        layout, route and merge the gates instead of qiskit, defaults to None, i.e.
-        the one selected by :py:func:`tensorcircuit.cloud.compilers.set_compiler`,
-        qiskit unless selected; a circuit it does not support is compiled with
-        qiskit, with the reason in ``compiler["fallback"]`` of the compilation
-    :type compiler: Optional[str], optional
     :return: the positional_logical_mapping from the classical bit to the physical
         qubit, and the compilation record, i.e. the program given to the SDK, which
         still adds e.g. the initial resets and the readout pulses before sending
@@ -415,20 +458,16 @@ def compile_circuit(
     import qiskit
 
     _check_circuit(circuit)
-    entry = get_compiler(compiler)
     fallback = None
-    if entry is not None and entry.native is not None:
-        name = compiler or selected_compiler()
+    if _compilers["native"] is not None:
         try:
-            program = entry.native(
-                circuit, properties, shots, compiled_options, noise_aware, compiling
+            program = _compilers["native"](
+                circuit, properties, compiling, compiled_options
             )
-        except Unsupported as e:
-            fallback = {"compiler": name, "reason": str(e)}
-            logger.info("compiled with qiskit instead of %s: %s", name, e)
-        else:
             compilation = _external_compilation(program, properties, shots, compiling)
             return _mapping(compilation), compilation
+        except NotImplementedError as e:
+            fallback = str(e)
     logical, windows = _logical_qiskit(circuit)
     options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
     # the coupling_map or basis_gates given by the user is kept
@@ -484,61 +523,6 @@ def compile_circuit(
     return _mapping(compilation), compilation
 
 
-# the instructions of a native program by an external compiler, with only
-# terminal measurements after a barrier
-_external_ops = {"rz", "xhalf", "x", "cz", "delay", "barrier", "measure"}
-
-
-def _external_compilation(
-    program: Dict[str, Any], properties: Dict[str, Any], shots: int, compiling: bool
-) -> Dict[str, Any]:
-    """
-    Check the native program by an external compiler against the device, and
-    complete it into the compilation sent by :py:func:`submit_task`.
-    """
-    instructions = [dict(op) for op in program["instructions"]]
-    n_clbits = program["n_clbits"]
-    unknown = {op["name"] for op in instructions} - _external_ops
-    if unknown:
-        raise ValueError("Unsupported instructions %s from the compiler" % unknown)
-    links = {tuple(sorted(link)) for link in properties["links"]}
-    bits = set(properties["bits"])
-    measured: List[int] = []
-    for i, op in enumerate(instructions):
-        name, qubits = op["name"], list(op["qubits"])
-        if not set(qubits) <= bits:
-            raise ValueError("Instruction %d on unknown qubits %s" % (i, qubits))
-        if name == "cz" and tuple(sorted(qubits)) not in links:
-            raise ValueError("CZ %d on uncoupled qubits %s" % (i, qubits))
-        if name == "measure":
-            measured.append(op["clbits"][0])
-        elif measured:
-            raise ValueError("Only terminal measurements are supported, see %d" % i)
-    if sorted(measured) != list(range(n_clbits)):
-        raise ValueError("Each classical bit must be measured once, got %s" % measured)
-    terminal = len(instructions) - len(measured)
-    if terminal == 0 or instructions[terminal - 1]["name"] != "barrier":
-        raise ValueError("The measurements must follow a barrier")
-    physical_qubits = sorted(
-        {q for op in instructions if op["name"] != "barrier" for q in op["qubits"]}
-    )
-    record = dict(program["compiler"], compiling=compiling)
-    return {
-        "schema_version": compilation_schema_version,
-        "shots": shots,
-        "physical_qubits": physical_qubits,
-        "n_clbits": n_clbits,
-        "instructions": instructions,
-        "windows": [{"kind": "final", "records": list(range(n_clbits))}],
-        "dropped_resets": [],
-        # terminal measurements need no x21 restore
-        "two_state_readout": _two_state(properties),
-        "compiler": record,
-        "calibration_time": properties["calibration_time"],
-        "calibration": _calibration(properties, instructions, physical_qubits),
-    }
-
-
 def _calibration(
     properties: Dict[str, Any], instructions: List[Dict[str, Any]], qubits: List[int]
 ) -> Dict[str, Any]:
@@ -577,7 +561,6 @@ def prepare_task(
     ] = None,
     noise_aware: bool = True,
     run_options: Optional[Dict[str, Any]] = None,
-    compiler: Optional[str] = None,
     **kws: Any,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """
@@ -607,9 +590,6 @@ def prepare_task(
         kept in the compilation as ``run_options``, see :py:func:`submit_task`,
         defaults to None
     :type run_options: Optional[Dict[str, Any]], optional
-    :param compiler: the registered compiler to use instead of qiskit, see
-        :py:func:`compile_circuit`, defaults to None
-    :type compiler: Optional[str], optional
     :param kws: options of other providers, ignored
     :type kws: Any
     :return: the keyword arguments of :py:func:`submit_task` with the compilation
@@ -625,7 +605,7 @@ def prepare_task(
     properties = list_properties(device, token)
     compilations = [
         dict(
-            compile_circuit(c, properties, s, compiling, o, noise_aware, compiler)[1],
+            compile_circuit(c, properties, s, compiling, o, noise_aware)[1],
             run_options=dict(run_options or {}),
         )
         for c, s, o in zip(
@@ -751,7 +731,6 @@ def submit_task(
     compilation: Optional[Union[Dict[str, Any], Sequence[Dict[str, Any]]]] = None,
     noise_aware: bool = True,
     run_options: Optional[Dict[str, Any]] = None,
-    compiler: Optional[str] = None,
     **kws: Any,
 ) -> Union[Task, List[Task]]:
     """
@@ -808,12 +787,6 @@ def submit_task(
         fill idle windows such as mid-circuit readouts, with its ``qubits``, if
         given, on the physical qubits, defaults to None
     :type run_options: Optional[Dict[str, Any]], optional
-    :param compiler: the name of a compiler registered by
-        :py:func:`tensorcircuit.cloud.compilers.register_compiler` to use instead
-        of qiskit, defaults to None, i.e. the one selected by
-        :py:func:`tensorcircuit.cloud.compilers.set_compiler`, see
-        :py:func:`compile_circuit`
-    :type compiler: Optional[str], optional
     :param kws: options of other providers, ignored
     :type kws: Any
     :return: the task, or a list of tasks for a batch
@@ -834,7 +807,6 @@ def submit_task(
             compiled_options,
             noise_aware,
             run_options,
-            compiler,
         )
         compilation = send_kws["compilation"]
     batch = is_sequence(compilation)

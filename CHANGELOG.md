@@ -6,7 +6,7 @@
 
 - Add `tc.backends.register_backend` to register external backends and their tensor modules without mutating internal registries.
 
-- Add `tc.cloud.register_compiler` and `tc.cloud.set_compiler` to compile LQCloud submissions and `batch_expectation_ps` with an external compiler instead of qiskit; nothing changes unless one is selected, the compiler also handles circuits on fixed qubits, its record is kept in the compilation and the task store, and circuits it does not support fall back to qiskit with the reason in the compilation.
+- Add `tc.cloud.lqcloud.set_compiler` to compile LQCloud tasks with an external compiler instead of qiskit.
 
 - Add the backend method `sparse_dense_trace` for the trace of a sparse matrix times a dense matrix.
 

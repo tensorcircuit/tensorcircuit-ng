@@ -20,7 +20,7 @@ import pytest
 import sympy
 
 import tensorcircuit as tc
-from tensorcircuit.cloud import apis, compilers, lqcloud, store, wrapper
+from tensorcircuit.cloud import apis, lqcloud, store, wrapper
 from tensorcircuit.cloud.abstraction import Device, TaskFailed
 from tensorcircuit.cloud.config import lqcloud_base_url
 from tensorcircuit.cloud.utils import SubmissionRejected, SubmissionUnknown
@@ -1183,43 +1183,32 @@ def test_hardware_noise_aware_ghz():
     assert (r.get("00000", 0) + r.get("11111", 0)) / sum(r.values()) > 0.7
 
 
-def line_program(circuit, properties, shots, compiled_options, noise_aware, compiling):
-    # a Bell pair on the coupled qubits 4 and 5, read out in reverse order
+def bell_program(circuit, properties, compiling, compiled_options):
+    # H on 5, CNOT 5 -> 4 by H CZ H, read out 5 then 4
     if circuit._nqubits != 2:
-        raise compilers.Unsupported("only two qubits")
-    if not compiling:
-        raise compilers.Unsupported("fixed qubits")
+        raise NotImplementedError("only two qubits")
+    h = [("rz", [np.pi / 2]), ("xhalf", []), ("rz", [np.pi / 2])]
+    one = lambda q: [{"name": n, "qubits": [q], "params": p} for n, p in h]
     return {
-        "instructions": [
-            # H on 5 and 4, CZ, H on 4, i.e. CNOT from 5 to 4 after H on 5
-            *[
-                {"name": name, "qubits": [q], "params": params}
-                for q in [5, 4]
-                for name, params in [
-                    ("rz", [np.pi / 2]),
-                    ("xhalf", []),
-                    ("rz", [np.pi / 2]),
-                ]
-            ],
-            {"name": "cz", "qubits": [5, 4], "params": []},
-            {"name": "rz", "qubits": [4], "params": [np.pi / 2]},
-            {"name": "xhalf", "qubits": [4], "params": []},
-            {"name": "rz", "qubits": [4], "params": [np.pi / 2]},
-            {"name": "barrier", "qubits": [4, 5]},
-            {"name": "measure", "qubits": [5], "clbits": [0]},
-            {"name": "measure", "qubits": [4], "clbits": [1]},
+        "instructions": one(5)
+        + one(4)
+        + [{"name": "cz", "qubits": [5, 4], "params": []}]
+        + one(4)
+        + [{"name": "barrier", "qubits": [4, 5]}]
+        + [
+            {"name": "measure", "qubits": [q], "clbits": [i]}
+            for i, q in enumerate([5, 4])
         ],
         "n_clbits": 2,
-        "compiler": {"name": "line", "version": "0", "candidates": 3},
+        "compiler": {"name": "bell"},
     }
 
 
 @pytest.fixture
-def line_compiler():
-    compilers.register_compiler("line", native=line_program)
+def bell_compiler():
+    lqcloud.set_compiler(bell_program)
     yield
-    compilers.set_compiler(None)
-    compilers._compilers.pop("line", None)
+    lqcloud.set_compiler()
 
 
 def bell_circuit():
@@ -1230,125 +1219,52 @@ def bell_circuit():
 
 
 @requires_sdk
-def test_registered_compiler_is_used_only_once_selected(line_compiler):
-    _, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties())
-    assert comp["compiler"]["name"] == "qiskit"
-    compilers.set_compiler("line")
+def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
     mapping, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties(), 100)
-    assert mapping == {0: 5, 1: 4}
-    assert comp["compiler"] == {
-        "name": "line",
-        "version": "0",
-        "candidates": 3,
-        "compiling": True,
-    }
-    assert comp["physical_qubits"] == [4, 5]
-    assert comp["windows"] == [{"kind": "final", "records": [0, 1]}]
-    assert comp["calibration"]["links"][0]["qubits"] == [4, 5]
-    assert comp["shots"] == 100
+    assert mapping == {0: 5, 1: 4} and comp["physical_qubits"] == [4, 5]
+    assert comp["compiler"] == {"name": "bell", "compiling": True}
     np.testing.assert_allclose(
         simulate(comp), marginal(bell_circuit(), [0, 1]), atol=1e-6
     )
-    # the compiler is also asked for fixed qubits, here falling back
-    _, comp = lqcloud.compile_circuit(
-        bell_circuit(), fake_properties(), compiling=False
-    )
+    _, comp = lqcloud.compile_circuit(triangle_circuit(), fake_properties())
     assert comp["compiler"]["name"] == "qiskit"
-    assert comp["compiler"]["fallback"]["reason"] == "fixed qubits"
-    _, comp = lqcloud.compile_circuit(
-        bell_circuit(), fake_properties(), compiler="qiskit"
-    )
+    assert comp["compiler"]["fallback"] == "only two qubits"
+    # the record goes to the task store as part of the compilation
+    s = store.TaskStore(tmp_path / "tasks")
+    t = apis.submit_task(device=DEVICE, circuit=bell_circuit(), shots=50, store=s)
+    (sent,) = fake_lqcloud.submissions()
+    assert sent["body"]["command"]["circuit"]["initial_layout"] == [4, 5]
+    assert s.get(t.local_id)["prepared"]["compilation"]["compiler"]["name"] == "bell"
+    lqcloud.set_compiler()
+    _, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties())
     assert comp["compiler"]["name"] == "qiskit"
-    compilers.set_compiler(None)
-    _, comp = lqcloud.compile_circuit(
-        bell_circuit(), fake_properties(), compiler="line"
-    )
-    assert comp["compiler"]["name"] == "line"
-
-
-@requires_sdk
-def test_unsupported_circuit_falls_back_to_qiskit(line_compiler):
-    compilers.set_compiler("line")
-    c = triangle_circuit()
-    mapping, comp = lqcloud.compile_circuit(c, fake_properties())
-    assert comp["compiler"]["name"] == "qiskit"
-    assert comp["compiler"]["fallback"] == {
-        "compiler": "line",
-        "reason": "only two qubits",
-    }
-    np.testing.assert_allclose(simulate(comp), marginal(c, [2, 0, 1]), atol=1e-6)
-
-
-def test_compiler_registry_rejects_unknown_names():
-    with pytest.raises(ValueError, match="not registered"):
-        compilers.set_compiler("missing")
-    with pytest.raises(ValueError, match="Invalid compiler name"):
-        compilers.register_compiler("qiskit", native=line_program)
-    with pytest.raises(ValueError, match="needs"):
-        compilers.register_compiler("empty")
-    assert compilers.selected_compiler() == "qiskit"
 
 
 @requires_sdk
 @pytest.mark.parametrize(
-    "change, message",
+    "index, change",
     [
-        (
-            lambda p: p["instructions"].insert(0, {"name": "h", "qubits": [4]}),
-            "Unsupported",
-        ),
-        (lambda p: p["instructions"][6].update(qubits=[5, 1]), "uncoupled"),
-        (lambda p: p["instructions"][6].update(qubits=[5, 9]), "unknown qubits"),
-        (lambda p: p["instructions"].pop(10), "barrier"),
-        (lambda p: p["instructions"].pop(), "classical bit"),
-        (
-            lambda p: p["instructions"].append(
-                {"name": "x", "qubits": [4], "params": []}
-            ),
-            "terminal",
-        ),
+        (0, {"name": "h"}),
+        (6, {"qubits": [5, 1]}),
+        (6, {"qubits": [5, 9]}),
+        (10, {"name": "x"}),
     ],
 )
-def test_invalid_external_programs_raise(line_compiler, monkeypatch, change, message):
+def test_invalid_external_programs_raise(bell_compiler, index, change):
     def broken(*args):
-        program = line_program(*args)
-        change(program)
+        program = bell_program(*args)
+        program["instructions"][index].update(change)
         return program
 
-    compilers.register_compiler("line", native=broken)
-    with pytest.raises(ValueError, match=message):
-        lqcloud.compile_circuit(bell_circuit(), fake_properties(), compiler="line")
+    lqcloud.set_compiler(broken)
+    with pytest.raises(ValueError):
+        lqcloud.compile_circuit(bell_circuit(), fake_properties())
 
 
 @requires_sdk
-def test_registered_compiler_is_sent_and_stored(fake_lqcloud, tmp_path, line_compiler):
-    compilers.set_compiler("line")
-    s = store.TaskStore(tmp_path / "tasks")
-    task = apis.submit_task(device=DEVICE, circuit=bell_circuit(), shots=50, store=s)
-    (sent,) = fake_lqcloud.submissions()
-    circuit = sent["body"]["command"]["circuit"]
-    assert circuit["initial_layout"] == [4, 5]
-    measures = [op for op in circuit["instructions"] if op["name"] == "measure"]
-    assert {op["clbits"][0]: op["qubits"][0] for op in measures} == {0: 5, 1: 4}
-    record = s.get(task.local_id)
-    assert record["prepared"]["compilation"]["compiler"]["name"] == "line"
-    assert record["prepared"]["compilation"]["compiler"]["candidates"] == 3
-    assert task.prepared["positional_logical_mapping"] == {0: 5, 1: 4}
-
-
-@requires_sdk
-def test_batch_expectation_ps_uses_the_registered_circuit_compiler(
-    fake_lqcloud, monkeypatch
-):
-    used = []
-
+def test_batch_expectation_ps_uses_the_external_circuit_compiler(fake_lqcloud):
     def factory(properties):
-        assert "links" in properties
-
         def compile_func(c):
-            if c._nqubits != 2:
-                raise compilers.Unsupported("only two qubits")
-            used.append(c._nqubits)
             cc = tc.Circuit(6)
             cc.h(5)
             cc.cx(5, 4)
@@ -1359,52 +1275,15 @@ def test_batch_expectation_ps_uses_the_registered_circuit_compiler(
 
         return compile_func
 
-    compilers.register_compiler("pair", circuit=factory)
-    compilers.set_compiler("pair")
-    seen = []
-
-    def submit(body):
-        seen.append(body["command"])
-        return response({"task_id": "task_%04d" % len(seen), "status": "queued"})
-
-    fake_lqcloud.submission = submit
-    fake_lqcloud.info = lambda task_id: {"status": "failed", "error": "stop"}
+    lqcloud.set_compiler(circuit=factory)
+    fake_lqcloud.info = {"status": "failed", "error": "stop"}
     try:
         with pytest.raises(TaskFailed):
             wrapper.batch_expectation_ps(
                 bell_circuit(), [[3, 3]], device=DEVICE, shots=10, with_rem=False
             )
-        assert used == [2]
-        command = seen[0]
-        sections = command.get("circuits") or [command["circuit"]]
-        assert sections[0]["initial_layout"] == [4, 5]
+        (sent,) = fake_lqcloud.submissions()
+        (section,) = sent["body"]["command"]["circuits"]
+        assert section["initial_layout"] == [4, 5]
     finally:
-        compilers.set_compiler(None)
-        compilers._compilers.pop("pair", None)
-
-
-def test_registered_circuit_compiler_is_for_lqcloud_only(monkeypatch):
-    compilers.register_compiler("pair", circuit=lambda properties: 1 / 0)
-    compilers.set_compiler("pair")
-    used = []
-    device = Device.from_name("tencent::fake")
-    monkeypatch.setattr(
-        Device, "list_properties", lambda self: {"bits": {}, "links": {}}
-    )
-    monkeypatch.setattr(
-        wrapper,
-        "DefaultCompiler",
-        lambda *a, **k: (lambda c: used.append(1) or (c, {})),
-    )
-    try:
-        with pytest.raises(Exception):
-            wrapper.batch_expectation_ps(
-                bell_circuit(),
-                [[3, 3]],
-                device=device,
-                batch_submit_func=lambda *a, **k: 1 / 0,
-            )
-        assert used == [1]
-    finally:
-        compilers.set_compiler(None)
-        compilers._compilers.pop("pair", None)
+        lqcloud.set_compiler()
