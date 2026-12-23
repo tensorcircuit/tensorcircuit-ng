@@ -401,7 +401,12 @@ def batch_expectation_ps(
     if device is None:
         # simulated on the qubits in use only, e.g. of a circuit compiled on a device
         active = sorted(
-            {q for ci in cs for d in ci.to_qir() for q in d["index"]}
+            {
+                q
+                for ci in cs
+                for d in ci.to_qir(enable_instruction=True)
+                for q in d["index"]
+            }
             | set(mapping.values())
         )
         index = {q: k for k, q in enumerate(active)}

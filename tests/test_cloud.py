@@ -482,6 +482,13 @@ def test_batch_exp_ps_variants(highp):
     np.testing.assert_allclose(r, [[exact @ [1.0, -0.5, 2.0]] * 2], atol=1e-8)
     with pytest.raises(ValueError, match="info"):
         wrapper.batch_expectation_ps(cc, pss, variants=m)
+    # a qubit with a delay only, e.g. a prefix delay, is simulated too
+    c = tc.Circuit(3)
+    c.delay_instruction(1, duration=40)
+    c.x(2)
+    info = {"logical_physical_mapping": {0: 2}}
+    r = wrapper.batch_expectation_ps(c, [[3]], info=info, variants=lambda ci: [ci])
+    np.testing.assert_allclose(r, [[-1.0]], atol=1e-8)
 
 
 @requires_cloud
