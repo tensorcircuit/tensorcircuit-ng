@@ -2,7 +2,7 @@
 qiskit<1.0
 qiskit-aer<1.0
 qiskit-nature
-mitiq
+mitiq==1.1.0
 cirq
 torch<2.12
 physics-tenpy==1.0.6
