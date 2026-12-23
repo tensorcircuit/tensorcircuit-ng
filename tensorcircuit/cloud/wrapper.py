@@ -3,6 +3,7 @@ higher level wrapper shortcut for submit_task
 """
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from functools import partial
 import logging
 import time
 
@@ -327,16 +328,13 @@ def batch_expectation_ps(
     if isinstance(device, str):
         device = get_device(device)
 
-    if (
-        info is None
-        and compile_func is None
-        and apis.default_compiler is not None
-        and device.provider.name == "lqcloud"
-    ):
-        options = {"properties": device.list_properties()}
-        c, info = apis.default_compiler(c, compiled_options=options)
-        mapping = info["logical_physical_mapping"]
     if info is None:
+        if compile_func is None and apis.default_compiler is not None:
+            if device.provider.name == "lqcloud":
+                compile_func = partial(
+                    apis.default_compiler,
+                    compiled_options={"properties": device.list_properties()},
+                )
         if compile_func is None:
             try:
                 properties = device.list_properties()
