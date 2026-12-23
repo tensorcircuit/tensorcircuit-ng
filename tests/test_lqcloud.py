@@ -1278,6 +1278,48 @@ def test_external_compiler(fake_lqcloud, tmp_path, bell_compiler):
 
 
 @requires_sdk
+def test_native_circuits_skip_qiskit():
+    def native(*instructions):
+        c = tc.Circuit(4)
+        c.barrier_instruction(0, 1, 2, 3)
+        c.delay_instruction(1, duration=40)
+        for q in [0, 1]:
+            c.rx(q, theta=np.pi / 2)
+            c.rz(q, theta=tc.array_to_tensor(0.3 + q))
+        c.cz(0, 1)
+        c.x(2)
+        for name, *index in instructions:
+            getattr(c, name)(*index)
+        return c
+
+    measure = "measure_instruction"
+    for c in [
+        native(),
+        native((measure, 1), (measure, 0)),
+        # terminal, though before gates and barriers on other qubits
+        native((measure, 1), ("x", 0), ("barrier_instruction", 0, 1), (measure, 2)),
+    ]:
+        qc, windows = lqcloud._logical_qiskit(c)
+        want, dropped = lqcloud._native_instructions(qc, False)
+        got, got_windows, n_clbits = lqcloud._native_program(c)
+        assert (got_windows, n_clbits, dropped) == (windows, qc.num_clbits, [])
+        assert len(got) == len(want)
+        for op, ref in zip(got, want):
+            params = op.pop("params", []), ref.pop("params", [])
+            np.testing.assert_allclose(*params, atol=1e-6)
+            assert op == ref
+    # the others are left to qiskit
+    for c in [
+        native((measure, 1), ("x", 1)),
+        native((measure, 1), (measure, 1)),
+        native(("reset_instruction", 1)),
+        native(("h", 1)),
+        native(("rx", 1)),
+    ]:
+        assert lqcloud._native_program(c) is None
+
+
+@requires_sdk
 @pytest.mark.parametrize("pss, expected", [([[3, 3]], [1.0]), ([[1, 1]], [1.0])])
 def test_batch_expectation_ps_uses_the_external_compiler(
     fake_lqcloud, with_readout_errors, bell_compiler, pss, expected

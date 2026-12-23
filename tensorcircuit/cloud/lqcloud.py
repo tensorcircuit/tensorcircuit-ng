@@ -17,6 +17,7 @@ from .config import lqcloud_base_url
 from .utils import SubmissionRejected, SubmissionUnknown
 from ..abstractcircuit import AbstractCircuit
 from ..compiler.qiskit_compiler import qiskit_compile, properties_to_target
+from ..translation import _get_float
 from ..utils import is_sequence
 
 logger = logging.getLogger(__name__)
@@ -352,6 +353,90 @@ def _native_instructions(
     return [op for op in ops if op["qubits"]], dropped
 
 
+def _native_program(
+    circuit: AbstractCircuit,
+) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]]:
+    """
+    Translate a compiled circuit into the instructions of the LQCloud program
+    directly, without a qiskit circuit between. The results are those of
+    :py:func:`_logical_qiskit` and :py:func:`_native_instructions`, but the
+    angles keep the precision given.
+
+    :param circuit: the circuit after compilation, e.g. the one returned by the
+        compiler set by :py:func:`tensorcircuit.cloud.apis.set_compiler`, where
+        qubit ``i`` is physical qubit ``i`` of the device. It starts from
+        |0> without custom ``inputs``, and has only
+
+        - the gates ``rz`` of any angle, ``rx`` of pi/2, ``x`` and ``cz``
+        - ``delay_instruction``, with the duration in nanoseconds, and
+          ``barrier_instruction``
+        - ``measure_instruction``, with nothing but barriers after it on the same
+          qubit, each to a different classical bit; all qubits are measured if
+          there is none
+
+        The circuit is not modified, and whether its ``cz`` gates are on couplers
+        of the device is not checked here.
+    :type circuit: AbstractCircuit
+    :return: None if the circuit has anything else, e.g. other gates, resets or
+        mid-circuit measurements, for the caller to translate it by qiskit.
+        Otherwise the instructions in time order, each with its ``name``,
+        where ``rx`` is ``xhalf``, ``qubits``, and ``params`` or ``clbits`` if any,
+        the readout windows, here only the final one, and the number of classical
+        bits
+    :rtype: Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]]
+    """
+    if circuit.circuit_param.get("inputs") is not None:
+        return None
+    qir = circuit.to_qir(enable_instruction=True)
+    records = iter(AbstractCircuit._measurement_records(qir))
+    ops: List[Dict[str, Any]] = []
+    final: Dict[int, int] = {}
+    measured: Set[int] = set()
+    started: Set[int] = set()
+    for d in qir:
+        name, qubits = str(d["gatef"]), list(d["index"])
+        if name == "barrier":
+            ops.append({"name": name, "qubits": qubits})
+            continue
+        if not measured.isdisjoint(qubits):
+            return None
+        started.update(qubits)
+        params: List[float] = []
+        if name == "measure":
+            record = next(records)
+            if record in final:
+                return None
+            final[record] = qubits[0]
+            measured.update(qubits)
+            continue
+        if name in ["rx", "rz"]:
+            theta = d["parameters"].get("theta", 0.0)
+            if not isinstance(theta, float):
+                theta = _get_float(d["parameters"], "theta")
+        if name == "rx":
+            if not math.isclose(theta, math.pi / 2, abs_tol=1e-6):
+                return None
+            name = "xhalf"
+        elif name == "rz":
+            params = [theta]
+        elif name == "delay":
+            params = [float(d["parameters"]["duration"])]
+        elif name not in ["x", "cz"]:
+            return None
+        ops.append({"name": name, "qubits": qubits, "params": params})
+    if not final:
+        final = {q: q for q in range(circuit._nqubits)}
+    ops.append({"name": "barrier", "qubits": list(range(circuit._nqubits))})
+    started.update(final.values())
+    for r, q in sorted(final.items()):
+        ops.append({"name": "measure", "qubits": [q], "clbits": [r]})
+    for op in ops:
+        if op["name"] == "barrier":
+            op["qubits"] = [q for q in op["qubits"] if q in started]
+    windows = [{"kind": "final", "records": sorted(final)}]
+    return [op for op in ops if op["qubits"]], windows, max(final) + 1
+
+
 def compile_circuit(
     circuit: AbstractCircuit,
     properties: Dict[str, Any],
@@ -414,6 +499,7 @@ def compile_circuit(
     import qiskit
 
     _check_circuit(circuit)
+    native = None
     if apis.default_compiler is not None:
         given = dict(compiled_options or {}, properties=properties)
         if not compiling:
@@ -424,8 +510,11 @@ def compile_circuit(
             "compiling": compiling,
             "info": info,
         }
-    logical, windows = _logical_qiskit(circuit)
-    compiled = logical
+        native = _native_program(circuit)
+    if native is None:
+        logical, windows = _logical_qiskit(circuit)
+        n_clbits = logical.num_clbits
+        compiled = logical
     if apis.default_compiler is None:
         options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
         # the coupling_map or basis_gates given by the user is kept
@@ -460,7 +549,11 @@ def compile_circuit(
             "options": {k: v for k, v in options.items() if k != "target"},
         }
     two_state = _two_state(properties)
-    instructions, dropped = _native_instructions(compiled, two_state)
+    dropped: List[int] = []
+    if native is None:
+        instructions, dropped = _native_instructions(compiled, two_state)
+    else:
+        instructions, windows, n_clbits = native
     physical_qubits = sorted(
         {q for op in instructions if op["name"] != "barrier" for q in op["qubits"]}
     )
@@ -468,7 +561,7 @@ def compile_circuit(
         "schema_version": compilation_schema_version,
         "shots": shots,
         "physical_qubits": physical_qubits,
-        "n_clbits": logical.num_clbits,
+        "n_clbits": n_clbits,
         "instructions": instructions,
         "windows": windows,
         "dropped_resets": dropped,
