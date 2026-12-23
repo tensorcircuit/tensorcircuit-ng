@@ -402,7 +402,7 @@ def compile_circuit(
     :type noise_aware: bool, optional
     :param compiler: the name of a compiler registered by
         :py:func:`tensorcircuit.cloud.compilers.register_compiler` to choose the
-        layout and route instead of qiskit when ``compiling``, defaults to None, i.e.
+        layout, route and merge the gates instead of qiskit, defaults to None, i.e.
         the one selected by :py:func:`tensorcircuit.cloud.compilers.set_compiler`,
         qiskit unless selected; a circuit it does not support is compiled with
         qiskit, with the reason in ``compiler["fallback"]`` of the compilation
@@ -417,17 +417,17 @@ def compile_circuit(
     _check_circuit(circuit)
     entry = get_compiler(compiler)
     fallback = None
-    if entry is not None and entry.native is not None and compiling:
+    if entry is not None and entry.native is not None:
         name = compiler or selected_compiler()
         try:
             program = entry.native(
-                circuit, properties, shots, compiled_options, noise_aware
+                circuit, properties, shots, compiled_options, noise_aware, compiling
             )
         except Unsupported as e:
             fallback = {"compiler": name, "reason": str(e)}
             logger.info("compiled with qiskit instead of %s: %s", name, e)
         else:
-            compilation = _external_compilation(program, properties, shots)
+            compilation = _external_compilation(program, properties, shots, compiling)
             return _mapping(compilation), compilation
     logical, windows = _logical_qiskit(circuit)
     options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
@@ -490,7 +490,7 @@ _external_ops = {"rz", "xhalf", "x", "cz", "delay", "barrier", "measure"}
 
 
 def _external_compilation(
-    program: Dict[str, Any], properties: Dict[str, Any], shots: int
+    program: Dict[str, Any], properties: Dict[str, Any], shots: int, compiling: bool
 ) -> Dict[str, Any]:
     """
     Check the native program by an external compiler against the device, and
@@ -522,7 +522,7 @@ def _external_compilation(
     physical_qubits = sorted(
         {q for op in instructions if op["name"] != "barrier" for q in op["qubits"]}
     )
-    record = dict(program["compiler"], compiling=True)
+    record = dict(program["compiler"], compiling=compiling)
     return {
         "schema_version": compilation_schema_version,
         "shots": shots,

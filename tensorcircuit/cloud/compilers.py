@@ -9,6 +9,10 @@ for LQCloud. Without a selection the behavior is unchanged.
 A compiler gives up on a circuit it does not support by raising
 :py:class:`Unsupported`, and the circuit is then compiled with qiskit, with the
 reason kept in the compilation as ``compiler["fallback"]``.
+
+The ``compiler`` dict returned by a compiler is kept as ``compiler`` of the
+compilation, i.e. in ``task.prepared`` and the task store, so a compiler records
+any JSON data of its decision there without changes to TensorCircuit.
 """
 
 from typing import Any, Callable, Dict, NamedTuple, Optional
@@ -41,8 +45,10 @@ def register_compiler(
     Register an external compiler, used only once selected, see :py:func:`set_compiler`.
     Registering a name again replaces the previous entry.
 
-    ``native(circuit, properties, shots, compiled_options, noise_aware)`` compiles a
-    circuit for LQCloud into the native program on the physical qubits, a dict with
+    ``native(circuit, properties, shots, compiled_options, noise_aware, compiling)``
+    compiles a circuit for LQCloud into the native program on the physical qubits,
+    with qubit ``i`` of the circuit on physical qubit ``i`` without routing if not
+    ``compiling``, as :py:func:`tensorcircuit.cloud.lqcloud.compile_circuit`; a dict with
     ``instructions`` in the format of the ``compilation`` of
     :py:func:`tensorcircuit.cloud.lqcloud.compile_circuit`, ``n_clbits`` and
     ``compiler``, the record of the compiler with at least its ``name``. Only
@@ -50,7 +56,6 @@ def register_compiler(
     barrier over the qubits in use. The rest of the compilation, e.g. the
     calibration of the qubits used, is filled in by TensorCircuit, and the program
     is checked against the device topology and native gates before it is sent.
-    Circuits compiled without ``compiling``, i.e. on fixed qubits, always use qiskit.
 
     ``circuit(properties)`` returns a ``compile_func`` for
     :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`, which compiles a

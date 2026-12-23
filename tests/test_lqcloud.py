@@ -1183,10 +1183,12 @@ def test_hardware_noise_aware_ghz():
     assert (r.get("00000", 0) + r.get("11111", 0)) / sum(r.values()) > 0.7
 
 
-def line_program(circuit, properties, shots, compiled_options, noise_aware):
+def line_program(circuit, properties, shots, compiled_options, noise_aware, compiling):
     # a Bell pair on the coupled qubits 4 and 5, read out in reverse order
     if circuit._nqubits != 2:
         raise compilers.Unsupported("only two qubits")
+    if not compiling:
+        raise compilers.Unsupported("fixed qubits")
     return {
         "instructions": [
             # H on 5 and 4, CZ, H on 4, i.e. CNOT from 5 to 4 after H on 5
@@ -1247,11 +1249,12 @@ def test_registered_compiler_is_used_only_once_selected(line_compiler):
     np.testing.assert_allclose(
         simulate(comp), marginal(bell_circuit(), [0, 1]), atol=1e-6
     )
-    # fixed qubits and an explicit choice per call
+    # the compiler is also asked for fixed qubits, here falling back
     _, comp = lqcloud.compile_circuit(
         bell_circuit(), fake_properties(), compiling=False
     )
     assert comp["compiler"]["name"] == "qiskit"
+    assert comp["compiler"]["fallback"]["reason"] == "fixed qubits"
     _, comp = lqcloud.compile_circuit(
         bell_circuit(), fake_properties(), compiler="qiskit"
     )
