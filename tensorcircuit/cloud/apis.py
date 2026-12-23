@@ -199,6 +199,36 @@ def set_store(
     return default_store
 
 
+default_compiler: Optional[Callable[..., Any]] = None
+
+
+def set_compiler(compiler: Optional[Callable[..., Any]] = None) -> None:
+    """
+    Set the compile function used for the following cloud submissions instead of
+    qiskit, for now on LQCloud. It is called as
+    ``compiler(circuit, info=None, compiled_options=None)``, like
+    :py:func:`tensorcircuit.compiler.qiskit_compiler.qiskit_compile`, with its own
+    options as ``compiled_options`` and the device properties in
+    ``compiled_options["properties"]``, and returns the circuit in native gates on
+    the physical qubits with its measurements, and the info, kept in the
+    compilation and the task store. A circuit to keep on its qubits, i.e. compiled
+    with ``initial_layout``, keeps its qubits, instructions and classical bits, and
+    only its gates are compiled. The errors of the compiler are raised, with no
+    other compiler tried.
+
+    :Example:
+
+    >>> apis.set_compiler(compiler)
+    >>> apis.submit_task(..., compiled_options={...})  # the options of compiler
+    >>> apis.set_compiler()  # back to qiskit, the default
+
+    :param compiler: the compile function, defaults to None for qiskit
+    :type compiler: Optional[Callable[..., Any]], optional
+    """
+    global default_compiler
+    default_compiler = compiler
+
+
 def get_store() -> Optional[TaskStore]:
     """
     Get the default local task store set by :py:func:`set_store`

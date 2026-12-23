@@ -38,6 +38,10 @@ HARDWARE_TESTS_ENABLED = (
     CLOUD_TESTS_ENABLED and os.getenv("TC_CLOUD_HARDWARE_TEST") == "1"
 )
 requires_sdk = pytest.mark.skipif(not HAS_SDK, reason="lqcloud or qiskit missing")
+# the exact distributions of mid-circuit records contract hyperedges by cotengra
+requires_cotengra = pytest.mark.skipif(
+    importlib.util.find_spec("cotengra") is None, reason="cotengra missing"
+)
 requires_cloud = pytest.mark.skipif(
     not CLOUD_TESTS_ENABLED,
     reason="set TC_TOKEN_LQCLOUD and TC_CLOUD_TEST=1 to run cloud tests",
@@ -69,6 +73,7 @@ def fake_config():
                     "id": q,
                     "t1": 50.0,
                     "t2": 20.0,
+                    "t2_star": 10.0,
                     "measure_f0": 0.98,
                     "measure_f1": 0.95,
                     "xeb_fidelity": 0.999,
@@ -359,6 +364,7 @@ def mid_circuit():
 
 
 @requires_sdk
+@requires_cotengra
 @pytest.mark.parametrize("types, n_x21", [(["measure", "measure2"], 0), (["2"], 2)])
 # the second layout routes the measured qubit 2 by a swap after the readout
 @pytest.mark.parametrize("layout", [None, [0, 5, 1]])
@@ -1181,3 +1187,142 @@ def test_hardware_noise_aware_ghz():
     assert t.prepared["compilation"]["compiler"]["noise_aware"]
     assert set(sorted(r, key=r.get)[-2:]) == {"00000", "11111"}
     assert (r.get("00000", 0) + r.get("11111", 0)) / sum(r.values()) > 0.7
+
+
+def bell_compile(circuit, info=None, compiled_options=None):
+    # H on 5, CNOT 5 -> 4 by H CZ H, read out 5 then 4, all in native gates,
+    # after a delay on 4, with its own options kept in the info
+    options = dict(compiled_options)
+    properties = options.pop("properties")
+    if "initial_layout" in options:
+        # on fixed qubits, only H into the native gates
+        c = tc.Circuit(circuit._nqubits)
+        for d in circuit.to_qir(enable_instruction=True):
+            if d["name"] == "h":
+                c.rz(d["index"][0], theta=np.pi / 2)
+                c.rx(d["index"][0], theta=np.pi / 2)
+                c.rz(d["index"][0], theta=np.pi / 2)
+            else:
+                c.append_from_qir([d])
+        return c, {"logical_physical_mapping": {q: q for q in range(c._nqubits)}}
+    if circuit._nqubits != 2:
+        raise NotImplementedError("only two qubits")
+    c = tc.Circuit(len(properties["bits"]))
+    c.delay_instruction(4, duration=40)
+    for q in [5, 4, None, 4]:
+        if q is None:
+            c.cz(5, 4)
+            continue
+        c.rz(q, theta=np.pi / 2)
+        c.rx(q, theta=np.pi / 2)
+        c.rz(q, theta=np.pi / 2)
+    c.measure_instruction(5)
+    c.measure_instruction(4)
+    return c, {
+        "logical_physical_mapping": {0: 5, 1: 4},
+        "positional_logical_mapping": {0: 0, 1: 1},
+        "options": options,
+    }
+
+
+@pytest.fixture
+def bell_compiler():
+    apis.set_compiler(bell_compile)
+    yield
+    apis.set_compiler()
+
+
+def bell_circuit():
+    c = tc.Circuit(2)
+    c.h(0)
+    c.cx(0, 1)
+    return c
+
+
+@requires_sdk
+def test_external_compiler(fake_lqcloud, tmp_path, bell_compiler):
+    options = {"x": 1}
+    mapping, comp = lqcloud.compile_circuit(
+        bell_circuit(), fake_properties(), 100, compiled_options=options
+    )
+    assert mapping == {0: 5, 1: 4} and comp["physical_qubits"] == [4, 5]
+    assert comp["compiler"]["name"] == "bell_compile"
+    info = comp["compiler"]["info"]
+    assert info["logical_physical_mapping"] == {0: 5, 1: 4}
+    # the options are of the compiler only
+    assert info["options"] == {"x": 1}
+    assert {op["name"] for op in comp["instructions"]} == {
+        "delay",
+        "rz",
+        "xhalf",
+        "cz",
+        "barrier",
+        "measure",
+    }
+    np.testing.assert_allclose(
+        simulate(comp), marginal(bell_circuit(), [0, 1]), atol=1e-6
+    )
+    # a circuit it does not compile raises, with no other compiler tried
+    with pytest.raises(NotImplementedError, match="only two qubits"):
+        lqcloud.compile_circuit(triangle_circuit(), fake_properties())
+    # the record goes to the task store as part of the compilation
+    s = store.TaskStore(tmp_path / "tasks")
+    t = apis.submit_task(device=DEVICE, circuit=bell_circuit(), shots=50, store=s)
+    (sent,) = fake_lqcloud.submissions()
+    assert sent["body"]["command"]["circuit"]["initial_layout"] == [4, 5]
+    compiler = s.get(t.local_id)["prepared"]["compilation"]["compiler"]
+    assert compiler["name"] == "bell_compile"
+    apis.set_compiler()
+    _, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties())
+    assert comp["compiler"]["name"] == "qiskit"
+
+
+@requires_sdk
+@pytest.mark.parametrize("pss, expected", [([[3, 3]], [1.0]), ([[1, 1]], [1.0])])
+def test_batch_expectation_ps_uses_the_external_compiler(
+    fake_lqcloud, with_readout_errors, bell_compiler, pss, expected
+):
+    errors = {q: (0.01 * (q + 1), 0.03 * (q + 1)) for q in range(6)}
+    for m in fake_lqcloud.config["properties"]["qubit_metrics"]:
+        m["measure_f0"], m["measure_f1"] = [1 - e for e in errors[m["id"]]]
+    commands = []
+
+    def submit(body):
+        commands.append(body["command"])
+        return response({"task_id": "task_%04d" % len(commands), "status": "queued"})
+
+    def info(task_id):
+        results = []
+        for section in commands[int(task_id[5:]) - 1]["circuits"]:
+            measures = {
+                op["clbits"][0]: op["qubits"][0]
+                for op in section["instructions"]
+                if op["name"] == "measure"
+            }
+            qubits = [measures[i] for i in range(len(measures))]
+            program = dict(section, physical_qubits=section["initial_layout"])
+            probs = with_readout_errors(
+                simulate(dict(program, n_clbits=len(qubits))), qubits, errors
+            )
+            counts = {
+                format(i, "0%db" % len(qubits)): int(round(float(p) * 10000))
+                for i, p in enumerate(probs)
+            }
+            results.append({"counts": counts, "success": True})
+        return {
+            "status": "completed",
+            "result": {"result_format": "batch", "results": results},
+        }
+
+    fake_lqcloud.submission = submit
+    fake_lqcloud.info = info
+    # the readout is mitigated with the mappings only, not the rest of the info
+    r = wrapper.batch_expectation_ps(bell_circuit(), pss, device=DEVICE, shots=10000)
+    np.testing.assert_allclose(r, expected, atol=1e-3)
+    # the measurement circuit on qubits 4 and 5, compiled on its qubits, keeps the
+    # delay of the first compilation
+    (command,) = commands
+    (section,) = command["circuits"]
+    assert section["initial_layout"] == [4, 5]
+    delays = [op for op in section["instructions"] if op["name"] == "delay"]
+    assert [(d["qubits"], d["params"]) for d in delays] == [([4], [40.0])]
