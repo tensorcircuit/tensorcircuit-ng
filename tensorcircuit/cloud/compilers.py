@@ -3,8 +3,9 @@ Registry of external compilers for cloud submissions.
 
 By default circuits are compiled with qiskit. An external package can register a
 compiler under a name, which is used once selected by :py:func:`set_compiler`, or
-per call by the ``compiler`` argument of :py:func:`tensorcircuit.cloud.apis.submit_task`
-for LQCloud. Without a selection the behavior is unchanged.
+per call by the ``compiler`` argument of :py:func:`tensorcircuit.cloud.apis.submit_task`.
+Only LQCloud submissions use it for now, other providers keep their compilers.
+Without a selection the behavior is unchanged.
 
 A compiler gives up on a circuit it does not support by raising
 :py:class:`Unsupported`, and the circuit is then compiled with qiskit, with the

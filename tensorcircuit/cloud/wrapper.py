@@ -86,8 +86,10 @@ def sample_expectation_ps(
     """
     Deprecated, please use :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`.
     """
-    logger.warning("This method is deprecated and not maintained, \
-        please use `tensorcircuit.cloud.wrapper.batch_expectation_ps` instead")
+    logger.warning(
+        "This method is deprecated and not maintained, \
+        please use `tensorcircuit.cloud.wrapper.batch_expectation_ps` instead"
+    )
     c1 = Circuit.from_qir(c.to_qir())
     if x is None:
         x = []
@@ -374,7 +376,10 @@ def batch_expectation_ps(
                             )
                     return DefaultCompiler({"coupling_map": device.topology()})
 
-                compile_func = _registered_compile_func(properties, qiskit_func)
+                compile_func = None
+                # registered compilers target the LQCloud native gates only
+                if device.provider.name == "lqcloud":
+                    compile_func = _registered_compile_func(properties, qiskit_func)
                 if compile_func is None:
                     compile_func = qiskit_func()
         c, info = compile_func(c)  # type: ignore

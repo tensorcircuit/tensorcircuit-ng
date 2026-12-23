@@ -1381,3 +1381,30 @@ def test_batch_expectation_ps_uses_the_registered_circuit_compiler(
     finally:
         compilers.set_compiler(None)
         compilers._compilers.pop("pair", None)
+
+
+def test_registered_circuit_compiler_is_for_lqcloud_only(monkeypatch):
+    compilers.register_compiler("pair", circuit=lambda properties: 1 / 0)
+    compilers.set_compiler("pair")
+    used = []
+    device = Device.from_name("tencent::fake")
+    monkeypatch.setattr(
+        Device, "list_properties", lambda self: {"bits": {}, "links": {}}
+    )
+    monkeypatch.setattr(
+        wrapper,
+        "DefaultCompiler",
+        lambda *a, **k: (lambda c: used.append(1) or (c, {})),
+    )
+    try:
+        with pytest.raises(Exception):
+            wrapper.batch_expectation_ps(
+                bell_circuit(),
+                [[3, 3]],
+                device=device,
+                batch_submit_func=lambda *a, **k: 1 / 0,
+            )
+        assert used == [1]
+    finally:
+        compilers.set_compiler(None)
+        compilers._compilers.pop("pair", None)
