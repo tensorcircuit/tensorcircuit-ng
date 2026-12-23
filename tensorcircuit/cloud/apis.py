@@ -200,9 +200,12 @@ def set_store(
 
 
 default_compiler: Optional[Callable[..., Any]] = None
+default_compiler_key: Optional[str] = None
 
 
-def set_compiler(compiler: Optional[Callable[..., Any]] = None) -> None:
+def set_compiler(
+    compiler: Optional[Callable[..., Any]] = None, options_key: Optional[str] = None
+) -> None:
     """
     Set the compile function used for the following cloud submissions instead of
     qiskit, for now on LQCloud. It is called as
@@ -212,18 +215,24 @@ def set_compiler(compiler: Optional[Callable[..., Any]] = None) -> None:
     native gates on the physical qubits with its measurements, and the info, kept
     in the compilation and the task store. A circuit it does not compile raises
     ``NotImplementedError`` and is compiled with qiskit, with the reason kept as
-    ``compiler["fallback"]`` in the compilation.
+    ``compiler["fallback"]`` in the compilation. A circuit to keep on its qubits,
+    i.e. compiled with ``initial_layout``, keeps its qubits, instructions and
+    classical bits, and only its gates are compiled.
 
     :Example:
 
-    >>> apis.set_compiler(compiler)
+    >>> apis.set_compiler(compiler, "mine")
+    >>> apis.submit_task(..., compiled_options={"mine": {...}})
     >>> apis.set_compiler()  # back to qiskit, the default
 
     :param compiler: the compile function, defaults to None for qiskit
     :type compiler: Optional[Callable[..., Any]], optional
+    :param options_key: the key of ``compiled_options`` for the options of the
+        compiler only, not given to qiskit when falling back, defaults to None
+    :type options_key: Optional[str], optional
     """
-    global default_compiler
-    default_compiler = compiler
+    global default_compiler, default_compiler_key
+    default_compiler, default_compiler_key = compiler, options_key
 
 
 def get_store() -> Optional[TaskStore]:

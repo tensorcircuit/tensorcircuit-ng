@@ -369,7 +369,10 @@ def batch_expectation_ps(
     for b in bindings:
         c1 = bound(c, b)
         for basis in bases:
-            c2 = Circuit.from_qir(c1.to_qir(), circuit_params={"nqubits": c1._nqubits})
+            # the instructions besides the measurements are kept, e.g. delays
+            qir = c1.to_qir(enable_instruction=True)
+            qir = [d for d in qir if d["name"] != "measure"]
+            c2 = Circuit.from_qir(qir, circuit_params={"nqubits": c1._nqubits})
             for j, i in enumerate(basis):
                 if i == 1:
                     c2.H(mapping[j])  # type: ignore
@@ -377,7 +380,8 @@ def batch_expectation_ps(
                     # sd then H also measures Y, with one physical pulse fewer when
                     # the float32 angle is not compiled as pi/2, no better on hardware
                     c2.rx(mapping[j], theta=np.pi / 2)  # type: ignore
-            if any(i in (1, 2) for i in basis):
+            # gates are not merged across the instructions, left to the compiler
+            if any(i in (1, 2) for i in basis) and not c2._extra_qir:
                 c2, _ = simple_compile(c2)
             for i in range(n):
                 c2.measure_instruction(mapping[i])
@@ -436,7 +440,13 @@ def batch_expectation_ps(
 
         def value(j: int, i: int) -> Any:
             if mit is not None:
-                return mit.expectation(all_counts[j], exps[i], **info)
+                # the measurements by the wrapper, of qubit i in classical bit i
+                return mit.expectation(
+                    all_counts[j],
+                    exps[i],
+                    positional_logical_mapping={k: k for k in range(n)},
+                    logical_physical_mapping=mapping,
+                )
             return counts.expectation(all_counts[j], exps[i])
 
     group = {i: g for g, members in enumerate(groups) for i in members}

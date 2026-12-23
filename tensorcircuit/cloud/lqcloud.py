@@ -424,6 +424,11 @@ def compile_circuit(
             circuit, info = apis.default_compiler(circuit, compiled_options=given)
         except NotImplementedError as e:
             fallback = str(e)
+            compiled_options = {
+                k: v
+                for k, v in (compiled_options or {}).items()
+                if k != apis.default_compiler_key
+            }
         else:
             compiler = {
                 "name": getattr(apis.default_compiler, "__name__", "external"),
