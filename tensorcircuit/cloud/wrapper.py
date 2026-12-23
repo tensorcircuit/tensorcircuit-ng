@@ -334,11 +334,8 @@ def batch_expectation_ps(
         and device.provider.name == "lqcloud"
     ):
         options = {"properties": device.list_properties()}
-        try:
-            c, info = apis.default_compiler(c, compiled_options=options)
-            mapping = info["logical_physical_mapping"]
-        except NotImplementedError:
-            pass
+        c, info = apis.default_compiler(c, compiled_options=options)
+        mapping = info["logical_physical_mapping"]
     if info is None:
         if compile_func is None:
             try:

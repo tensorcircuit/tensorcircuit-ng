@@ -414,30 +414,19 @@ def compile_circuit(
     import qiskit
 
     _check_circuit(circuit)
-    compiler: Optional[Dict[str, Any]] = None
-    fallback: Optional[str] = None
     if apis.default_compiler is not None:
         given = dict(compiled_options or {}, properties=properties)
         if not compiling:
             given.setdefault("initial_layout", list(range(circuit._nqubits)))
-        try:
-            circuit, info = apis.default_compiler(circuit, compiled_options=given)
-        except NotImplementedError as e:
-            fallback = str(e)
-            compiled_options = {
-                k: v
-                for k, v in (compiled_options or {}).items()
-                if k != apis.default_compiler_key
-            }
-        else:
-            compiler = {
-                "name": getattr(apis.default_compiler, "__name__", "external"),
-                "compiling": compiling,
-                "info": info,
-            }
+        circuit, info = apis.default_compiler(circuit, compiled_options=given)
+        compiler = {
+            "name": getattr(apis.default_compiler, "__name__", "external"),
+            "compiling": compiling,
+            "info": info,
+        }
     logical, windows = _logical_qiskit(circuit)
     compiled = logical
-    if compiler is None:
+    if apis.default_compiler is None:
         options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
         # the coupling_map or basis_gates given by the user is kept
         noise_aware = noise_aware and not {"coupling_map", "basis_gates"} & set(
@@ -470,8 +459,6 @@ def compile_circuit(
             # the target is built from the properties, see ``calibration``
             "options": {k: v for k, v in options.items() if k != "target"},
         }
-        if fallback is not None:
-            compiler["fallback"] = fallback
     two_state = _two_state(properties)
     instructions, dropped = _native_instructions(compiled, two_state)
     physical_qubits = sorted(

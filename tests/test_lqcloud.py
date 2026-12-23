@@ -1191,10 +1191,23 @@ def test_hardware_noise_aware_ghz():
 
 def bell_compile(circuit, info=None, compiled_options=None):
     # H on 5, CNOT 5 -> 4 by H CZ H, read out 5 then 4, all in native gates,
-    # after a delay on 4, with the options of its own under "bell"
-    if circuit._nqubits != 2 or "initial_layout" in compiled_options:
+    # after a delay on 4, with its own options kept in the info
+    options = dict(compiled_options)
+    properties = options.pop("properties")
+    if "initial_layout" in options:
+        # on fixed qubits, only H into the native gates
+        c = tc.Circuit(circuit._nqubits)
+        for d in circuit.to_qir(enable_instruction=True):
+            if d["name"] == "h":
+                c.rz(d["index"][0], theta=np.pi / 2)
+                c.rx(d["index"][0], theta=np.pi / 2)
+                c.rz(d["index"][0], theta=np.pi / 2)
+            else:
+                c.append_from_qir([d])
+        return c, {"logical_physical_mapping": {q: q for q in range(c._nqubits)}}
+    if circuit._nqubits != 2:
         raise NotImplementedError("only two qubits")
-    c = tc.Circuit(len(compiled_options["properties"]["bits"]))
+    c = tc.Circuit(len(properties["bits"]))
     c.delay_instruction(4, duration=40)
     for q in [5, 4, None, 4]:
         if q is None:
@@ -1208,13 +1221,13 @@ def bell_compile(circuit, info=None, compiled_options=None):
     return c, {
         "logical_physical_mapping": {0: 5, 1: 4},
         "positional_logical_mapping": {0: 0, 1: 1},
-        "bell": dict(compiled_options.get("bell", {})),
+        "options": options,
     }
 
 
 @pytest.fixture
 def bell_compiler():
-    apis.set_compiler(bell_compile, "bell")
+    apis.set_compiler(bell_compile)
     yield
     apis.set_compiler()
 
@@ -1227,11 +1240,17 @@ def bell_circuit():
 
 
 @requires_sdk
-def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
-    mapping, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties(), 100)
+def test_external_compiler(fake_lqcloud, tmp_path, bell_compiler):
+    options = {"x": 1}
+    mapping, comp = lqcloud.compile_circuit(
+        bell_circuit(), fake_properties(), 100, compiled_options=options
+    )
     assert mapping == {0: 5, 1: 4} and comp["physical_qubits"] == [4, 5]
     assert comp["compiler"]["name"] == "bell_compile"
-    assert comp["compiler"]["info"]["logical_physical_mapping"] == {0: 5, 1: 4}
+    info = comp["compiler"]["info"]
+    assert info["logical_physical_mapping"] == {0: 5, 1: 4}
+    # the options are of the compiler only
+    assert info["options"] == {"x": 1}
     assert {op["name"] for op in comp["instructions"]} == {
         "delay",
         "rz",
@@ -1243,15 +1262,9 @@ def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
     np.testing.assert_allclose(
         simulate(comp), marginal(bell_circuit(), [0, 1]), atol=1e-6
     )
-    # the options of the compiler are not given to qiskit when falling back
-    options = {"bell": {"x": 1}, "optimization_level": 1}
-    _, comp = lqcloud.compile_circuit(
-        triangle_circuit(), fake_properties(), compiled_options=options
-    )
-    assert comp["compiler"]["name"] == "qiskit"
-    assert comp["compiler"]["fallback"] == "only two qubits"
-    assert comp["compiler"]["options"]["optimization_level"] == 1
-    assert "bell" not in comp["compiler"]["options"]
+    # a circuit it does not compile raises, with no other compiler tried
+    with pytest.raises(NotImplementedError, match="only two qubits"):
+        lqcloud.compile_circuit(triangle_circuit(), fake_properties())
     # the record goes to the task store as part of the compilation
     s = store.TaskStore(tmp_path / "tasks")
     t = apis.submit_task(device=DEVICE, circuit=bell_circuit(), shots=50, store=s)
@@ -1306,8 +1319,8 @@ def test_batch_expectation_ps_uses_the_external_compiler(
     # the readout is mitigated with the mappings only, not the rest of the info
     r = wrapper.batch_expectation_ps(bell_circuit(), pss, device=DEVICE, shots=10000)
     np.testing.assert_allclose(r, expected, atol=1e-3)
-    # the measurement circuit on qubits 4 and 5, falling back to qiskit, keeps the
-    # delay of the external compiler
+    # the measurement circuit on qubits 4 and 5, compiled on its qubits, keeps the
+    # delay of the first compilation
     (command,) = commands
     (section,) = command["circuits"]
     assert section["initial_layout"] == [4, 5]
