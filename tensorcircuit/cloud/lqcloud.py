@@ -357,13 +357,32 @@ def _native_program(
     circuit: AbstractCircuit,
 ) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]]:
     """
-    Translate a circuit already in native gates, e.g. from the compiler set by
-    ``apis.set_compiler``, into native instructions without a qiskit circuit
-    between, with the results of :py:func:`_logical_qiskit` and
-    :py:func:`_native_instructions` but the angles in the precision given.
+    Translate a compiled circuit into the instructions of the LQCloud program
+    directly, without a qiskit circuit between. The results are those of
+    :py:func:`_logical_qiskit` and :py:func:`_native_instructions`, but the
+    angles keep the precision given.
 
-    :return: the instructions, the readout windows and the number of classical
-        bits, or None for any other circuit, e.g. with mid-circuit measurements
+    :param circuit: the circuit after compilation, e.g. the one returned by the
+        compiler set by :py:func:`tensorcircuit.cloud.apis.set_compiler`, where
+        qubit ``i`` is physical qubit ``i`` of the device. It starts from
+        |0> without custom ``inputs``, and has only
+
+        - the gates ``rz`` of any angle, ``rx`` of pi/2, ``x`` and ``cz``
+        - ``delay_instruction``, with the duration in nanoseconds, and
+          ``barrier_instruction``
+        - ``measure_instruction``, with nothing but barriers after it on the same
+          qubit, each to a different classical bit; all qubits are measured if
+          there is none
+
+        The circuit is not modified, and whether its ``cz`` gates are on couplers
+        of the device is not checked here.
+    :type circuit: AbstractCircuit
+    :return: None if the circuit has anything else, e.g. other gates, resets or
+        mid-circuit measurements, for the caller to translate it by qiskit.
+        Otherwise the instructions in time order, each with its ``name``,
+        where ``rx`` is ``xhalf``, ``qubits``, and ``params`` or ``clbits`` if any,
+        the readout windows, here only the final one, and the number of classical
+        bits
     :rtype: Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]]
     """
     if circuit.circuit_param.get("inputs") is not None:
