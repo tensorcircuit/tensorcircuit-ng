@@ -10,6 +10,7 @@ import logging
 
 import requests
 
+from . import apis
 from .abstraction import Device, sep, Task
 from .config import lqcloud_base_url
 from .utils import SubmissionRejected, SubmissionUnknown
@@ -345,24 +346,6 @@ def _native_instructions(
     return [op for op in ops if op["qubits"]], dropped
 
 
-# the external compilers of set_compiler, qiskit if None
-_compilers: Dict[str, Any] = {"native": None, "circuit": None}
-
-
-def set_compiler(native: Any = None, circuit: Any = None) -> None:
-    """
-    Compile with external compilers instead of qiskit, or with qiskit if None.
-    ``native(circuit, properties, compiling, compiled_options)`` returns the native
-    ``instructions`` for :py:func:`compile_circuit`, ending with the measurements
-    of all ``n_clbits``, and the ``compiler`` record kept in the compilation.
-    ``circuit(properties)`` returns the ``compile_func`` of
-    :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`. Both raise
-    ``NotImplementedError`` for a circuit to compile with qiskit, with the reason
-    in ``compiler["fallback"]``.
-    """
-    _compilers.update(native=native, circuit=circuit)
-
-
 def compile_circuit(
     circuit: AbstractCircuit,
     properties: Dict[str, Any],
@@ -407,7 +390,8 @@ def compile_circuit(
         defaults to True
     :type compiling: bool, optional
     :param compiled_options: ``qiskit.transpile`` options overriding the defaults,
-        e.g. ``initial_layout``, defaults to None
+        e.g. ``initial_layout``, or the options of the compiler set by
+        :py:func:`tensorcircuit.cloud.apis.set_compiler`, defaults to None
     :type compiled_options: Optional[Dict[str, Any]], optional
     :param noise_aware: whether choose the layout by the error rates of the device
         when compiling, with the qubits and couplers of unknown errors unused, see
@@ -425,9 +409,9 @@ def compile_circuit(
 
     _check_circuit(circuit)
     fallback = None
-    if _compilers["native"] is not None:
+    if apis.default_compiler is not None:
         try:
-            program = _compilers["native"](
+            program = apis.default_compiler(
                 circuit, properties, compiling, compiled_options
             )
         except NotImplementedError as e:

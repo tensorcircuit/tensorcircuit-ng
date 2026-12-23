@@ -1212,9 +1212,9 @@ def bell_program(circuit, properties, compiling, compiled_options):
 
 @pytest.fixture
 def bell_compiler():
-    lqcloud.set_compiler(bell_program)
+    apis.set_compiler(bell_program)
     yield
-    lqcloud.set_compiler()
+    apis.set_compiler()
 
 
 def bell_circuit():
@@ -1241,7 +1241,7 @@ def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
     (sent,) = fake_lqcloud.submissions()
     assert sent["body"]["command"]["circuit"]["initial_layout"] == [4, 5]
     assert s.get(t.local_id)["prepared"]["compilation"]["compiler"]["name"] == "bell"
-    lqcloud.set_compiler()
+    apis.set_compiler()
     _, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties())
     assert comp["compiler"]["name"] == "qiskit"
 
@@ -1260,7 +1260,7 @@ def test_batch_expectation_ps_uses_the_external_circuit_compiler(fake_lqcloud):
 
         return compile_func
 
-    lqcloud.set_compiler(circuit=factory)
+    apis.set_compiler(circuit_compiler=factory)
     fake_lqcloud.info = {"status": "failed", "error": "stop"}
     try:
         with pytest.raises(TaskFailed):
@@ -1271,4 +1271,4 @@ def test_batch_expectation_ps_uses_the_external_circuit_compiler(fake_lqcloud):
         (section,) = sent["body"]["command"]["circuits"]
         assert section["initial_layout"] == [4, 5]
     finally:
-        lqcloud.set_compiler()
+        apis.set_compiler()

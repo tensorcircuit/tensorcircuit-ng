@@ -17,6 +17,7 @@ from ..quantum import ps2xyz
 from ..compiler import DefaultCompiler
 from ..compiler.simple_compiler import simple_compile
 from ..symbolcircuit import SymbolCircuit
+from . import apis
 from .apis import submit_task, get_device
 from .abstraction import Device
 
@@ -326,15 +327,17 @@ def batch_expectation_ps(
     if isinstance(device, str):
         device = get_device(device)
 
-    if info is None and compile_func is None and device.provider.name == "lqcloud":
-        from .lqcloud import _compilers
-
-        if _compilers["circuit"] is not None:
-            try:
-                c, info = _compilers["circuit"](device.list_properties())(c)
-                mapping = info["logical_physical_mapping"]
-            except NotImplementedError:
-                pass
+    if (
+        info is None
+        and compile_func is None
+        and apis.default_circuit_compiler is not None
+        and device.provider.name == "lqcloud"
+    ):
+        try:
+            c, info = apis.default_circuit_compiler(device.list_properties())(c)
+            mapping = info["logical_physical_mapping"]
+        except NotImplementedError:
+            pass
     if info is None:
         if compile_func is None:
             try:
