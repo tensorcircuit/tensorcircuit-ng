@@ -69,6 +69,7 @@ def fake_config():
                     "id": q,
                     "t1": 50.0,
                     "t2": 20.0,
+                    "t2_star": 10.0,
                     "measure_f0": 0.98,
                     "measure_f1": 0.95,
                     "xeb_fidelity": 0.999,
