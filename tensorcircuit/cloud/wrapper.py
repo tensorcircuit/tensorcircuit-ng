@@ -19,6 +19,7 @@ from ..compiler.simple_compiler import simple_compile
 from ..symbolcircuit import SymbolCircuit
 from .apis import submit_task, get_device
 from .abstraction import Device
+from .compilers import Unsupported, get_compiler, selected_compiler
 
 logger = logging.getLogger(__name__)
 Tensor = Any
@@ -169,6 +170,28 @@ def _flatten(x: Any) -> Tuple[List[Any], Tuple[int, ...]]:
     # the leaves of a nested list in order, and its shape
     leaves, treedef = backend.tree_flatten(x)
     return leaves, np.shape(backend.tree_unflatten(treedef, list(range(len(leaves)))))
+
+
+def _registered_compile_func(
+    properties: Dict[str, Any], fallback: Callable[[], Any]
+) -> Any:
+    # the compile_func of the selected compiler, falling back to the one by
+    # ``fallback`` for a circuit it does not compile; None for qiskit
+    entry = get_compiler()
+    if entry is None or entry.circuit is None:
+        return None
+    f = entry.circuit(properties)
+
+    def compile_func(c: Circuit) -> Tuple[Circuit, Dict[str, Any]]:
+        try:
+            return f(c)  # type: ignore
+        except Unsupported as e:
+            logger.info(
+                "compiled with qiskit instead of %s: %s", selected_compiler(), e
+            )
+            return fallback()(c)  # type: ignore
+
+    return compile_func
 
 
 def batch_expectation_ps(
@@ -338,17 +361,22 @@ def batch_expectation_ps(
                 )
                 compile_func = DefaultCompiler()
             else:
-                if "bits" in properties and "links" in properties:
-                    try:
-                        compile_func = DefaultCompiler(properties=properties)
-                    except ValueError:
-                        logger.warning(
-                            "no qubit with known errors on %r, compiling on the "
-                            "topology only",
-                            getattr(device, "name", device),
-                        )
+
+                def qiskit_func() -> Any:
+                    if "bits" in properties and "links" in properties:
+                        try:
+                            return DefaultCompiler(properties=properties)
+                        except ValueError:
+                            logger.warning(
+                                "no qubit with known errors on %r, compiling on the "
+                                "topology only",
+                                getattr(device, "name", device),
+                            )
+                    return DefaultCompiler({"coupling_map": device.topology()})
+
+                compile_func = _registered_compile_func(properties, qiskit_func)
                 if compile_func is None:
-                    compile_func = DefaultCompiler({"coupling_map": device.topology()})
+                    compile_func = qiskit_func()
         c, info = compile_func(c)  # type: ignore
         mapping = info.get("logical_physical_mapping") or mapping  # type: ignore
     info = dict(info, logical_physical_mapping=mapping)  # type: ignore
