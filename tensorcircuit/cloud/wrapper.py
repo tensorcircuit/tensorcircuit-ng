@@ -333,8 +333,8 @@ def batch_expectation_ps(
             try:
                 c, info = _compilers["circuit"](device.list_properties())(c)
                 mapping = info["logical_physical_mapping"]
-            except NotImplementedError as e:
-                logger.info("compiled with qiskit: %s", e)
+            except NotImplementedError:
+                pass
     if info is None:
         if compile_func is None:
             try:

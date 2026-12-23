@@ -345,56 +345,22 @@ def _native_instructions(
     return [op for op in ops if op["qubits"]], dropped
 
 
-# the external compilers by set_compiler, None for qiskit
+# the external compilers of set_compiler, qiskit if None
 _compilers: Dict[str, Any] = {"native": None, "circuit": None}
 
 
 def set_compiler(native: Any = None, circuit: Any = None) -> None:
     """
-    Compile with external compilers instead of qiskit, or with qiskit again if None.
-    ``native(circuit, properties, compiling, compiled_options)`` returns the program
-    for :py:func:`compile_circuit`: ``instructions`` ending with a barrier and the
-    terminal measurements, ``n_clbits``, and the ``compiler`` record kept in the
-    compilation and the task store. ``circuit(properties)`` returns the
-    ``compile_func`` of :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`.
-    Both raise ``NotImplementedError`` for a circuit compiled with qiskit instead,
-    with the reason in ``compiler["fallback"]``.
+    Compile with external compilers instead of qiskit, or with qiskit if None.
+    ``native(circuit, properties, compiling, compiled_options)`` returns the native
+    ``instructions`` for :py:func:`compile_circuit`, ending with the measurements
+    of all ``n_clbits``, and the ``compiler`` record kept in the compilation.
+    ``circuit(properties)`` returns the ``compile_func`` of
+    :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`. Both raise
+    ``NotImplementedError`` for a circuit to compile with qiskit, with the reason
+    in ``compiler["fallback"]``.
     """
     _compilers.update(native=native, circuit=circuit)
-
-
-def _external_compilation(
-    program: Dict[str, Any], properties: Dict[str, Any], shots: int, compiling: bool
-) -> Dict[str, Any]:
-    ops, n = program["instructions"], program["n_clbits"]
-    links = {tuple(sorted(link)) for link in properties["links"]}
-    if ops[-n - 1]["name"] != "barrier" or sorted(
-        op["clbits"][0] for op in ops[-n:] if op["name"] == "measure"
-    ) != list(range(n)):
-        raise ValueError("Expected a barrier then one measurement per classical bit")
-    # the native gates of compile_circuit, and the instructions it emits besides
-    allowed = {*_lq_gates.values(), "delay", "barrier", "measure"}
-    for op in ops:
-        if (
-            op["name"] not in allowed
-            or not set(op["qubits"]) <= set(properties["bits"])
-            or (op["name"] == "cz" and tuple(sorted(op["qubits"])) not in links)
-        ):
-            raise ValueError("Instruction %s not native on the device" % op)
-    qubits = sorted({q for op in ops if op["name"] != "barrier" for q in op["qubits"]})
-    return {
-        "schema_version": compilation_schema_version,
-        "shots": shots,
-        "physical_qubits": qubits,
-        "n_clbits": n,
-        "instructions": ops,
-        "windows": [{"kind": "final", "records": list(range(n))}],
-        "dropped_resets": [],
-        "two_state_readout": _two_state(properties),
-        "compiler": dict(program["compiler"], compiling=compiling),
-        "calibration_time": properties["calibration_time"],
-        "calibration": _calibration(properties, ops, qubits),
-    }
 
 
 def compile_circuit(
@@ -464,10 +430,27 @@ def compile_circuit(
             program = _compilers["native"](
                 circuit, properties, compiling, compiled_options
             )
-            compilation = _external_compilation(program, properties, shots, compiling)
-            return _mapping(compilation), compilation
         except NotImplementedError as e:
             fallback = str(e)
+        else:
+            ops, n = program["instructions"], program["n_clbits"]
+            qubits = sorted(
+                {q for op in ops if op["name"] != "barrier" for q in op["qubits"]}
+            )
+            compilation = {
+                "schema_version": compilation_schema_version,
+                "shots": shots,
+                "physical_qubits": qubits,
+                "n_clbits": n,
+                "instructions": ops,
+                "windows": [{"kind": "final", "records": list(range(n))}],
+                "dropped_resets": [],
+                "two_state_readout": _two_state(properties),
+                "compiler": dict(program["compiler"], compiling=compiling),
+                "calibration_time": properties["calibration_time"],
+                "calibration": _calibration(properties, ops, qubits),
+            }
+            return _mapping(compilation), compilation
     logical, windows = _logical_qiskit(circuit)
     options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
     # the coupling_map or basis_gates given by the user is kept

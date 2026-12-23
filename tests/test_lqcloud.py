@@ -1241,27 +1241,6 @@ def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
 
 
 @requires_sdk
-@pytest.mark.parametrize(
-    "index, change",
-    [
-        (0, {"name": "h"}),
-        (6, {"qubits": [5, 1]}),
-        (6, {"qubits": [5, 9]}),
-        (10, {"name": "x"}),
-    ],
-)
-def test_invalid_external_programs_raise(bell_compiler, index, change):
-    def broken(*args):
-        program = bell_program(*args)
-        program["instructions"][index].update(change)
-        return program
-
-    lqcloud.set_compiler(broken)
-    with pytest.raises(ValueError):
-        lqcloud.compile_circuit(bell_circuit(), fake_properties())
-
-
-@requires_sdk
 def test_batch_expectation_ps_uses_the_external_circuit_compiler(fake_lqcloud):
     def factory(properties):
         def compile_func(c):
