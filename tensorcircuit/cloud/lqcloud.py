@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 import gzip
 import json
 import logging
+import math
 
 import requests
 
@@ -330,6 +331,11 @@ def _native_instructions(
                     "clbits": [qc.find_bit(inst.clbits[0]).index],
                 }
             )
+        elif name == "rx" and math.isclose(
+            inst.operation.params[0], math.pi / 2, abs_tol=1e-6
+        ):
+            # xhalf of the compiler set by ``apis.set_compiler``, as TC has no sx
+            ops.append({"name": "xhalf", "qubits": qubits, "params": []})
         elif name in _lq_gates:
             ops.append(
                 {
@@ -408,57 +414,59 @@ def compile_circuit(
     import qiskit
 
     _check_circuit(circuit)
-    fallback = None
+    compiler: Optional[Dict[str, Any]] = None
+    fallback: Optional[str] = None
     if apis.default_compiler is not None:
+        given = dict(compiled_options or {}, properties=properties)
+        if not compiling:
+            given.setdefault("initial_layout", list(range(circuit._nqubits)))
         try:
-            program = apis.default_compiler(
-                circuit, properties, compiling, compiled_options
-            )
+            circuit, info = apis.default_compiler(circuit, compiled_options=given)
         except NotImplementedError as e:
             fallback = str(e)
         else:
-            ops, n = program["instructions"], program["n_clbits"]
-            qubits = sorted(
-                {q for op in ops if op["name"] != "barrier" for q in op["qubits"]}
-            )
-            compilation = {
-                "schema_version": compilation_schema_version,
-                "shots": shots,
-                "physical_qubits": qubits,
-                "n_clbits": n,
-                "instructions": ops,
-                "windows": [{"kind": "final", "records": list(range(n))}],
-                "dropped_resets": [],
-                "two_state_readout": _two_state(properties),
-                "compiler": dict(program["compiler"], compiling=compiling),
-                "calibration_time": properties["calibration_time"],
-                "calibration": _calibration(properties, ops, qubits),
+            compiler = {
+                "name": getattr(apis.default_compiler, "__name__", "external"),
+                "compiling": compiling,
+                "info": info,
             }
-            return _mapping(compilation), compilation
     logical, windows = _logical_qiskit(circuit)
-    options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
-    # the coupling_map or basis_gates given by the user is kept
-    noise_aware = noise_aware and not {"coupling_map", "basis_gates"} & set(
-        compiled_options or {}
-    )
-    if compiling:
-        options.update(optimization_level=2, seed_transpiler=default_seed)
-        if noise_aware:
-            options["target"] = properties_to_target(
-                properties, options.pop("basis_gates")
-            )
+    compiled = logical
+    if compiler is None:
+        options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
+        # the coupling_map or basis_gates given by the user is kept
+        noise_aware = noise_aware and not {"coupling_map", "basis_gates"} & set(
+            compiled_options or {}
+        )
+        if compiling:
+            options.update(optimization_level=2, seed_transpiler=default_seed)
+            if noise_aware:
+                options["target"] = properties_to_target(
+                    properties, options.pop("basis_gates")
+                )
+            else:
+                options["coupling_map"] = [list(link) for link in properties["links"]]
         else:
-            options["coupling_map"] = [list(link) for link in properties["links"]]
-    else:
-        # without a coupling map, level 1 keeps the qubits and merges single qubit gates
-        options["optimization_level"] = 1
-    options.update(compiled_options or {})
-    compiled, _ = qiskit_compile(
-        logical,
-        output="qiskit",
-        compiled_options=options,
-        remove_barriers=False,
-    )
+            # without a coupling map, level 1 keeps the qubits and merges single
+            # qubit gates
+            options["optimization_level"] = 1
+        options.update(compiled_options or {})
+        compiled, _ = qiskit_compile(
+            logical,
+            output="qiskit",
+            compiled_options=options,
+            remove_barriers=False,
+        )
+        compiler = {
+            "name": "qiskit",
+            "version": qiskit.__version__,
+            "compiling": compiling,
+            "noise_aware": compiling and noise_aware,
+            # the target is built from the properties, see ``calibration``
+            "options": {k: v for k, v in options.items() if k != "target"},
+        }
+        if fallback is not None:
+            compiler["fallback"] = fallback
     two_state = _two_state(properties)
     instructions, dropped = _native_instructions(compiled, two_state)
     physical_qubits = sorted(
@@ -474,19 +482,10 @@ def compile_circuit(
         "dropped_resets": dropped,
         # the readout the x21 restores are compiled for, checked when sending
         "two_state_readout": two_state,
-        "compiler": {
-            "name": "qiskit",
-            "version": qiskit.__version__,
-            "compiling": compiling,
-            "noise_aware": compiling and noise_aware,
-            # the target is built from the properties, see ``calibration``
-            "options": {k: v for k, v in options.items() if k != "target"},
-        },
+        "compiler": compiler,
         "calibration_time": properties["calibration_time"],
         "calibration": _calibration(properties, instructions, physical_qubits),
     }
-    if fallback is not None:
-        compilation["compiler"]["fallback"] = fallback
     return _mapping(compilation), compilation
 
 

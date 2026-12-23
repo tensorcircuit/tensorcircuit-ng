@@ -1189,30 +1189,29 @@ def test_hardware_noise_aware_ghz():
     assert (r.get("00000", 0) + r.get("11111", 0)) / sum(r.values()) > 0.7
 
 
-def bell_program(circuit, properties, compiling, compiled_options):
-    # H on 5, CNOT 5 -> 4 by H CZ H, read out 5 then 4
-    if circuit._nqubits != 2:
+def bell_compile(circuit, info=None, compiled_options=None):
+    # H on 5, CNOT 5 -> 4 by H CZ H, read out 5 then 4, all in native gates
+    if circuit._nqubits != 2 or "initial_layout" in compiled_options:
         raise NotImplementedError("only two qubits")
-    h = [("rz", [np.pi / 2]), ("xhalf", []), ("rz", [np.pi / 2])]
-    one = lambda q: [{"name": n, "qubits": [q], "params": p} for n, p in h]
-    return {
-        "instructions": one(5)
-        + one(4)
-        + [{"name": "cz", "qubits": [5, 4], "params": []}]
-        + one(4)
-        + [{"name": "barrier", "qubits": [4, 5]}]
-        + [
-            {"name": "measure", "qubits": [q], "clbits": [i]}
-            for i, q in enumerate([5, 4])
-        ],
-        "n_clbits": 2,
-        "compiler": {"name": "bell"},
+    c = tc.Circuit(len(compiled_options["properties"]["bits"]))
+    for q in [5, 4, None, 4]:
+        if q is None:
+            c.cz(5, 4)
+            continue
+        c.rz(q, theta=np.pi / 2)
+        c.rx(q, theta=np.pi / 2)
+        c.rz(q, theta=np.pi / 2)
+    c.measure_instruction(5)
+    c.measure_instruction(4)
+    return c, {
+        "logical_physical_mapping": {0: 5, 1: 4},
+        "positional_logical_mapping": {0: 0, 1: 1},
     }
 
 
 @pytest.fixture
 def bell_compiler():
-    apis.set_compiler(bell_program)
+    apis.set_compiler(bell_compile)
     yield
     apis.set_compiler()
 
@@ -1228,7 +1227,15 @@ def bell_circuit():
 def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
     mapping, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties(), 100)
     assert mapping == {0: 5, 1: 4} and comp["physical_qubits"] == [4, 5]
-    assert comp["compiler"] == {"name": "bell", "compiling": True}
+    assert comp["compiler"]["name"] == "bell_compile"
+    assert comp["compiler"]["info"]["logical_physical_mapping"] == {0: 5, 1: 4}
+    assert {op["name"] for op in comp["instructions"]} == {
+        "rz",
+        "xhalf",
+        "cz",
+        "barrier",
+        "measure",
+    }
     np.testing.assert_allclose(
         simulate(comp), marginal(bell_circuit(), [0, 1]), atol=1e-6
     )
@@ -1240,35 +1247,21 @@ def test_external_compiler_and_fallback(fake_lqcloud, tmp_path, bell_compiler):
     t = apis.submit_task(device=DEVICE, circuit=bell_circuit(), shots=50, store=s)
     (sent,) = fake_lqcloud.submissions()
     assert sent["body"]["command"]["circuit"]["initial_layout"] == [4, 5]
-    assert s.get(t.local_id)["prepared"]["compilation"]["compiler"]["name"] == "bell"
+    compiler = s.get(t.local_id)["prepared"]["compilation"]["compiler"]
+    assert compiler["name"] == "bell_compile"
     apis.set_compiler()
     _, comp = lqcloud.compile_circuit(bell_circuit(), fake_properties())
     assert comp["compiler"]["name"] == "qiskit"
 
 
 @requires_sdk
-def test_batch_expectation_ps_uses_the_external_circuit_compiler(fake_lqcloud):
-    def factory(properties):
-        def compile_func(c):
-            cc = tc.Circuit(6)
-            cc.h(5)
-            cc.cx(5, 4)
-            return cc, {
-                "logical_physical_mapping": {0: 5, 1: 4},
-                "positional_logical_mapping": {0: 0, 1: 1},
-            }
-
-        return compile_func
-
-    apis.set_compiler(circuit_compiler=factory)
+def test_batch_expectation_ps_uses_the_external_compiler(fake_lqcloud, bell_compiler):
     fake_lqcloud.info = {"status": "failed", "error": "stop"}
-    try:
-        with pytest.raises(TaskFailed):
-            wrapper.batch_expectation_ps(
-                bell_circuit(), [[3, 3]], device=DEVICE, shots=10, with_rem=False
-            )
-        (sent,) = fake_lqcloud.submissions()
-        (section,) = sent["body"]["command"]["circuits"]
-        assert section["initial_layout"] == [4, 5]
-    finally:
-        apis.set_compiler()
+    with pytest.raises(TaskFailed):
+        wrapper.batch_expectation_ps(
+            bell_circuit(), [[3, 3]], device=DEVICE, shots=10, with_rem=False
+        )
+    # the measurement circuit on qubits 4 and 5 then falls back to qiskit
+    (sent,) = fake_lqcloud.submissions()
+    (section,) = sent["body"]["command"]["circuits"]
+    assert section["initial_layout"] == [4, 5]

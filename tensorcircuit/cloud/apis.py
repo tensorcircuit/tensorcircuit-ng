@@ -199,40 +199,31 @@ def set_store(
     return default_store
 
 
-default_compiler: Optional[Callable[..., Dict[str, Any]]] = None
-default_circuit_compiler: Optional[Callable[..., Any]] = None
+default_compiler: Optional[Callable[..., Any]] = None
 
 
-def set_compiler(
-    compiler: Optional[Callable[..., Dict[str, Any]]] = None,
-    circuit_compiler: Optional[Callable[..., Any]] = None,
-) -> None:
+def set_compiler(compiler: Optional[Callable[..., Any]] = None) -> None:
     """
-    Set an external compiler for the following submissions instead of qiskit,
-    for now used by LQCloud, which runs the native gates compiled locally.
-    A compiler raises ``NotImplementedError`` for a circuit it does not compile,
-    which is then compiled with qiskit, with the reason kept in the compilation
-    as ``compiler["fallback"]``.
+    Set the compile function used for the following cloud submissions instead of
+    qiskit, for now on LQCloud. It is called as
+    ``compiler(circuit, info=None, compiled_options=None)``, like
+    :py:func:`tensorcircuit.compiler.qiskit_compiler.qiskit_compile`, with the device
+    properties in ``compiled_options["properties"]``, and returns the circuit in
+    native gates on the physical qubits with its measurements, and the info, kept
+    in the compilation and the task store. A circuit it does not compile raises
+    ``NotImplementedError`` and is compiled with qiskit, with the reason kept as
+    ``compiler["fallback"]`` in the compilation.
 
     :Example:
 
-    >>> apis.set_compiler(compiler, circuit_compiler)
+    >>> apis.set_compiler(compiler)
     >>> apis.set_compiler()  # back to qiskit, the default
 
-    :param compiler: ``compiler(circuit, properties, compiling, compiled_options)``
-        with the arguments of :py:func:`tensorcircuit.cloud.lqcloud.compile_circuit`,
-        returning the native program to submit, i.e. its ``instructions`` ending
-        with the measurements of all ``n_clbits``, and its ``compiler`` record,
-        kept in the compilation and the task store, defaults to None for qiskit
-    :type compiler: Optional[Callable[..., Dict[str, Any]]], optional
-    :param circuit_compiler: ``circuit_compiler(properties)`` returning the
-        ``compile_func`` of :py:func:`tensorcircuit.cloud.wrapper.batch_expectation_ps`,
-        which places the circuit on the physical qubits before the measurement
-        bases are added, defaults to None for qiskit
-    :type circuit_compiler: Optional[Callable[..., Any]], optional
+    :param compiler: the compile function, defaults to None for qiskit
+    :type compiler: Optional[Callable[..., Any]], optional
     """
-    global default_compiler, default_circuit_compiler
-    default_compiler, default_circuit_compiler = compiler, circuit_compiler
+    global default_compiler
+    default_compiler = compiler
 
 
 def get_store() -> Optional[TaskStore]:
