@@ -38,6 +38,10 @@ HARDWARE_TESTS_ENABLED = (
     CLOUD_TESTS_ENABLED and os.getenv("TC_CLOUD_HARDWARE_TEST") == "1"
 )
 requires_sdk = pytest.mark.skipif(not HAS_SDK, reason="lqcloud or qiskit missing")
+# the exact distributions of mid-circuit records contract hyperedges by cotengra
+requires_cotengra = pytest.mark.skipif(
+    importlib.util.find_spec("cotengra") is None, reason="cotengra missing"
+)
 requires_cloud = pytest.mark.skipif(
     not CLOUD_TESTS_ENABLED,
     reason="set TC_TOKEN_LQCLOUD and TC_CLOUD_TEST=1 to run cloud tests",
@@ -360,6 +364,7 @@ def mid_circuit():
 
 
 @requires_sdk
+@requires_cotengra
 @pytest.mark.parametrize("types, n_x21", [(["measure", "measure2"], 0), (["2"], 2)])
 # the second layout routes the measured qubit 2 by a swap after the readout
 @pytest.mark.parametrize("layout", [None, [0, 5, 1]])
