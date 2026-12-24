@@ -30,6 +30,8 @@
 
 - `tc.experimental.parameter_shift_grad` and `parameter_shift_grad_v2` now work when `argnums` does not start at 0 or is not in increasing order, such as `argnums=1`; they raised `IndexError` or differentiated the wrong argument.
 
+- `Circuit.from_qiskit` now imports controlled gates with any number of controls, such as `qc.ccz`, and gates whose name starts with `c`; it raised an error. It also keeps the `gamma` phase of `CUGate` with `ctrl_state=0`.
+
 ## v1.11.0
 
 ### Changed

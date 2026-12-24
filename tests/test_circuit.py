@@ -1416,6 +1416,30 @@ def test_qiskit2tc():
         raise
 
 
+def test_qiskit2tc_controlled_gates(highp):
+    pytest.importorskip("qiskit")
+    import qiskit.quantum_info as qi
+    from qiskit import QuantumCircuit
+    from qiskit.circuit.library import CUGate, RXXGate, RYGate
+
+    # the numbers of controls and targets differ, or the gate has a phase
+    sub = QuantumCircuit(2, name="custom")
+    sub.h(0)
+    sub.cx(0, 1)
+    for gate, index in [
+        (RYGate(0.3).control(2), [2, 0, 1]),
+        (RXXGate(0.3).control(1), [1, 2, 0]),
+        (CUGate(0.3, 0.4, 0.5, 0.6, ctrl_state=0), [2, 0]),
+        (sub.to_gate(), [2, 0]),
+    ]:
+        qc = QuantumCircuit(3)
+        qc.append(gate, index)
+        c = tc.Circuit.from_qiskit(qc)
+        np.testing.assert_allclose(
+            c.matrix(), qi.Operator(qc.reverse_bits()).data, atol=1e-7
+        )
+
+
 @pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb"), lf("torchb")])
 def test_qiskit2tc_parameterized(backend):
     try:

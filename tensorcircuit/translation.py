@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 try:
     import qiskit.quantum_info as qi
     from qiskit import QuantumCircuit
-    from qiskit.circuit import Parameter, ParameterExpression
+    from qiskit.circuit import ControlledGate, Parameter, ParameterExpression
     from qiskit.circuit.exceptions import CircuitError
     from qiskit.circuit.library import HamiltonianGate, UnitaryGate, XXPlusYYGate
     from qiskit.circuit.parametervector import ParameterVectorElement
@@ -569,27 +569,19 @@ def qiskit2tc(
                 tc_circuit.multicontrol(
                     *idx, ctrl=ctrl_state, unitary=gates._x_matrix, name="x"
                 )
-        elif gate_name[0] == "c" and gate_name[:7] != "circuit" and gate_name != "cu":
+        elif (
+            isinstance(gate_info[0], ControlledGate)
+            and gate_name[0] == "c"
+            and gate_name not in ["cu", "cu_o0"]
+        ):
             # qiskit cu bug, see https://github.com/tencent-quantum-lab/tensorcircuit/issues/199
-            for i in range(1, len(gate_name)):
-                if (gate_name[-i] == "o") & (gate_name[-i - 1] == "_"):
-                    break
-            if i == len(gate_name) - 1:
-                base_gate = gate_info[0].base_gate
-                ctrl_state = [1] * base_gate.num_qubits
-                idx = idx[: -base_gate.num_qubits] + idx[-base_gate.num_qubits :][::-1]
-                tc_circuit.multicontrol(
-                    *idx, ctrl=ctrl_state, unitary=base_gate.to_matrix()
-                )
-            else:
-                base_gate = gate_info[0].base_gate
-                ctrl_state = ctrl_str2ctrl_state(
-                    gate_name[-i + 1 :], len(idx) - base_gate.num_qubits
-                )
-                idx = idx[: -base_gate.num_qubits] + idx[-base_gate.num_qubits :][::-1]
-                tc_circuit.multicontrol(
-                    *idx, ctrl=ctrl_state, unitary=base_gate.to_matrix()
-                )
+            base_gate = gate_info[0].base_gate
+            nctrl = gate_info[0].num_ctrl_qubits
+            ctrl_state = [(gate_info[0].ctrl_state >> i) & 1 for i in range(nctrl)]
+            idx = idx[:nctrl] + idx[nctrl:][::-1]
+            tc_circuit.multicontrol(
+                *idx, ctrl=ctrl_state, unitary=base_gate.to_matrix()
+            )
         elif gate_name == "measure":
             # the classical bit identifies the measurement record
             tc_circuit._add_instruction(
