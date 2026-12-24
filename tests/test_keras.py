@@ -92,17 +92,20 @@ def vqe_f(inputs, weights, nlayers, n):
 def test_vqe_layer(tfb, highp):
     vqe_fp = partial(vqe_f, nlayers=6, n=6)
     vqe_layer = tc.keras.QuantumLayer(vqe_fp, (6 * 2, 6))
-    inputs = np.zeros([1])
-    inputs = tf.constant(inputs)
     model = tf.keras.Sequential([vqe_layer])
 
     model.compile(
         loss=tc.keras.output_asis_loss, optimizer=tf.keras.optimizers.Adam(0.01)
     )
 
-    model.fit(np.zeros([2, 1]), np.zeros([2, 1]), batch_size=2, epochs=500)
+    steps, batch_size = 500, 2
+    data = np.zeros((steps * batch_size, 1))
+    model.fit(data, data, batch_size=batch_size, epochs=1, verbose=0)
+    assert int(model.optimizer.iterations.numpy()) == steps
 
-    np.testing.assert_allclose(model.predict(np.zeros([1])), -7.27, atol=5e-2)
+    np.testing.assert_allclose(
+        model.predict(np.zeros([1]), verbose=0), -7.27, atol=5e-2
+    )
 
 
 def test_function_io(tfb, tmp_path, highp):
@@ -114,9 +117,6 @@ def test_function_io(tfb, tmp_path, highp):
     loaded = tc.keras.load_func(str(tmp_path), fallback=vqe_f_p)
     weights = tf.ones([6, 6], dtype=tf.float64)
     expected = vqe_f_p(weights=weights, nlayers=3, n=6)
-    np.testing.assert_allclose(
-        loaded(weights=weights, nlayers=3, n=6), expected, atol=1e-5
-    )
     np.testing.assert_allclose(
         loaded(weights=weights, nlayers=3, n=6), expected, atol=1e-5
     )

@@ -2285,7 +2285,14 @@ def test_tebd_truncation_and_gradients_match_full_state_schmidt_reference(
         return vector
 
     weights = jnp.asarray((0.31, 0.23, 0.47))
-    result = jax.jit(step)(state, generators(weights), jnp.asarray(dt))
+    observable = np.linspace(-0.7, 1.3, 2**n)
+
+    def loss(w):
+        result = step(state, generators(w), jnp.asarray(dt))
+        vector = statevector(result)
+        return jnp.real(jnp.vdot(vector, observable * vector)), result
+
+    (_, result), gradient = jax.jit(jax.value_and_grad(loss, has_aux=True))(weights)
     np.testing.assert_allclose(
         statevector(result), reference(np.asarray(weights)), atol=1e-11
     )
@@ -2295,13 +2302,6 @@ def test_tebd_truncation_and_gradients_match_full_state_schmidt_reference(
         np.testing.assert_allclose(
             matrix @ matrix.conj().T, np.eye(matrix.shape[0]), atol=1e-11
         )
-    observable = np.linspace(-0.7, 1.3, 2**n)
-
-    def loss(w):
-        vector = statevector(step(state, generators(w), jnp.asarray(dt)))
-        return jnp.real(jnp.vdot(vector, observable * vector))
-
-    gradient = jax.jit(jax.grad(loss))(weights)
     numerical = []
     for direction in np.eye(3) * 1e-5:
         plus, minus = reference(np.asarray(weights) + direction), reference(
@@ -3448,18 +3448,16 @@ def test_dmrg_sweep_response(jaxb, highp, symmetric):
             (direction - elements[0].real * np.eye(len(energies))) @ vector_response,
         )
     )
-    np.testing.assert_allclose(
-        jax.jit(solve)(field), [elements[0].real, energies[0]], atol=1e-10
-    )
-    np.testing.assert_allclose(
-        jax.jit(jax.grad(lambda g: solve(g)[0]))(field), response, atol=1e-9
-    )
-    np.testing.assert_allclose(
-        jax.jit(jax.grad(jax.grad(lambda g: solve(g)[1])))(field), response, atol=1e-9
-    )
-    np.testing.assert_allclose(
-        jax.jit(jax.grad(jax.grad(lambda g: solve(g)[0])))(field), curvature, atol=1e-9
-    )
+    values, gradient = jax.jit(jax.value_and_grad(solve, has_aux=True))(field)
+    np.testing.assert_allclose(values, [elements[0].real, energies[0]], atol=1e-10)
+    np.testing.assert_allclose(gradient, response, atol=1e-9)
+
+    def outputs(parameter):
+        return jnp.stack(solve(parameter))
+
+    hessian = jax.jit(jax.jacrev(jax.jacrev(outputs)))(field)
+    np.testing.assert_allclose(hessian[1], response, atol=1e-9)
+    np.testing.assert_allclose(hessian[0], curvature, atol=1e-9)
 
 
 @pytest.mark.parametrize("complex_matrix", [False, True])

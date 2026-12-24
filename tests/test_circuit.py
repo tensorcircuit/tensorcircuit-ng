@@ -131,20 +131,26 @@ def test_jittable_measure(backend):
                 c.rx(i, theta=param[2 * j + 1, i])
         return c.measure_jit(0, 1, 2, with_prob=True)
 
+    params = tc.backend.ones([2, 4])
     if tc.backend.name == "tensorflow":
         import tensorflow as tf
 
-        r1 = f(tc.backend.ones([2, 4]), None)
-        keys = [tf.random.Generator.from_seed(s) for s in range(8)]
-        r3 = f(tc.backend.ones([2, 4]), tf.random.Generator.from_seed(23))
-        r4 = f(tc.backend.ones([2, 4]), tf.random.Generator.from_seed(23))
+        r1 = f(params, None)
+        generator = tf.random.Generator.from_seed(23)
+        r3 = f(params, generator)
+        r4 = f(params, tf.random.Generator.from_seed(23))
+        draws = []
+        # tf.function retraces when passed a different Generator object.
+        for seed in range(8):
+            generator.reset_from_seed(seed)
+            draws.append(f(params, generator)[0])
     elif tc.backend.name == "jax":
         import jax
 
-        r1 = f(tc.backend.ones([2, 4]), jax.random.PRNGKey(23))
-        keys = [jax.random.PRNGKey(s) for s in range(8, 16)]
-        r3 = f(tc.backend.ones([2, 4]), jax.random.PRNGKey(23))
-        r4 = f(tc.backend.ones([2, 4]), jax.random.PRNGKey(23))
+        r1 = f(params, jax.random.PRNGKey(23))
+        r3 = f(params, jax.random.PRNGKey(23))
+        r4 = f(params, jax.random.PRNGKey(23))
+        draws = [f(params, jax.random.PRNGKey(seed))[0] for seed in range(8, 16)]
 
     samples, prob = r1
     assert len(samples) == 3
@@ -153,7 +159,7 @@ def test_jittable_measure(backend):
     assert 0.0 <= float(prob) <= 1.0
     # Sampling over several keys should yield at least two distinct outcomes;
     # a single pair comparison flakes on the small (3-bit) output space.
-    outcomes = {tuple(float(s) for s in f(tc.backend.ones([2, 4]), k)[0]) for k in keys}
+    outcomes = {tuple(float(s) for s in draw) for draw in draws}
     assert len(outcomes) >= 2
     # Same seed should give deterministic results under jit
     np.testing.assert_allclose(r3[0], r4[0], atol=1e-6)
@@ -263,12 +269,10 @@ def test_jittable_depolarizing(backend):
             import tensorflow as tf
 
             np.testing.assert_allclose(tc.backend.norm(f(None)), 1.0, atol=1e-4)
-            np.testing.assert_allclose(
-                tc.backend.norm(f(tf.random.Generator.from_seed(23))), 1.0, atol=1e-4
-            )
-            np.testing.assert_allclose(
-                tc.backend.norm(f(tf.random.Generator.from_seed(24))), 1.0, atol=1e-4
-            )
+            generator = tf.random.Generator.from_seed(23)
+            np.testing.assert_allclose(tc.backend.norm(f(generator)), 1.0, atol=1e-4)
+            generator.reset_from_seed(24)
+            np.testing.assert_allclose(tc.backend.norm(f(generator)), 1.0, atol=1e-4)
 
         elif tc.backend.name == "jax":
             import jax

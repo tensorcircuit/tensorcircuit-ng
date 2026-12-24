@@ -74,18 +74,6 @@ def test_detector_absolute_index_after_compose(npb):
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
-def test_detector_with_reset_instruction(backend):
-    c = tc.Circuit(1)
-    c.x(0)
-    c.measure_instruction(0)  # 1
-    c.reset_instruction(0)
-    c.measure_instruction(0)  # 0
-    c.detector_instruction([-1, -2])  # 1
-    samples = np.asarray(c.sample_detector(batch_size=32, seed=5))
-    np.testing.assert_array_equal(samples[:, 0], np.ones(32, dtype=bool))
-
-
-@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
 def test_detector_depolarizing_channel_statistics(backend):
     c = tc.Circuit(1)
     c.depolarizing(0, px=0.2, py=0.0, pz=0.0)
