@@ -472,6 +472,16 @@
         "test",
         "doc"
       ]
+    },
+    {
+      "login": "ArunSiddardha",
+      "name": "ArunSiddardha",
+      "avatar_url": "https://avatars.githubusercontent.com/u/80515168?v=4",
+      "profile": "https://github.com/ArunSiddardha",
+      "contributions": [
+        "code",
+        "test"
+      ]
     }
   ],
   "contributorsPerLine": 6,
