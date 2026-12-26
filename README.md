@@ -380,6 +380,9 @@ TensorCircuit-NG is open source, released under the Apache License, Version 2.0.
       <td align="center" valign="top" width="16.66%"><a href="https://github.com/KainanP"><img src="https://avatars.githubusercontent.com/u/75652099?v=4&size=100" width="100px" height="100px" alt="KainanP"/><br /><sub><b>KainanP</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=KainanP" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=KainanP" title="Tests">⚠️</a></td>
       <td align="center" valign="top" width="16.66%"><a href="https://github.com/3edc2wsx1qaz"><img src="https://avatars.githubusercontent.com/u/54616950?v=4&size=100" width="100px" height="100px" alt="3edc2wsx1qaz"/><br /><sub><b>3edc2wsx1qaz</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=3edc2wsx1qaz" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=3edc2wsx1qaz" title="Tests">⚠️</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=3edc2wsx1qaz" title="Documentation">📖</a></td>
     </tr>
+    <tr>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/ArunSiddardha"><img src="https://avatars.githubusercontent.com/u/80515168?v=4&size=100" width="100px" height="100px" alt="ArunSiddardha"/><br /><sub><b>ArunSiddardha</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=ArunSiddardha" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=ArunSiddardha" title="Tests">⚠️</a></td>
+    </tr>
   </tbody>
 </table>
 
