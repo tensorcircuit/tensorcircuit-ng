@@ -2538,6 +2538,49 @@ def _symmetric_statevector(mps):
     )
 
 
+def test_uniform_z2_observables_match_dense(jaxb, highp):
+    n = 8
+    spec = tc.tnalg.MPSSpec.z2(nsites=n, chi=4)
+    state, _ = tc.tnalg.random_mps(jax.random.key(42), spec=spec, dtype=jnp.complex128)
+    sites = np.arange(n)
+    bonds = sites[:-1]
+    codes = np.zeros((2 * n - 1, n), dtype=np.int32)
+    codes[sites, sites] = 3
+    codes[n + bonds, bonds] = codes[n + bonds, bonds + 1] = 1
+    _, build = tc.tnalg.compile_mpo(codes, spec.physical_indices)
+    mpo = build(jnp.concatenate([jnp.full(n, 0.8), -jnp.ones(n - 1)]))
+
+    psi = _symmetric_statevector(state)
+    norm = np.linalg.norm(psi)
+    np.testing.assert_allclose(tc.tnalg.norm(state), norm, atol=1e-10)
+    psi = psi / norm
+    h_psi = xyz_hamiltonian(n, xx=-1, yy=0, zz=0, x_field=0, z_field=0.8) @ psi
+    energy = np.vdot(psi, h_psi)
+    np.testing.assert_allclose(tc.tnalg.expectation(state, mpo), energy, atol=1e-10)
+    np.testing.assert_allclose(
+        tc.tnalg.variance(state, mpo), np.vdot(h_psi, h_psi) - energy**2, atol=1e-10
+    )
+
+
+def test_symmetric_scan_promotes_real_boundaries(jaxb):
+    tnalg = tc.tnalg
+    spec = tnalg.MPSSpec.z2(nsites=6, chi=4)
+    state, _ = tnalg.product_state((0,) * 6, spec=spec, dtype=jnp.float32)
+    sites = list(state.buffers)
+    for site in (2, 3):
+        sites[site] = tuple(1j * block for block in sites[site])
+    rotated = _with_buffers(spec, tuple(sites))
+    _, build = tnalg.compile_mpo(
+        np.eye(6, dtype=int),
+        spec.physical_indices,
+        operator_table=np.stack([np.eye(2), np.diag([1.0, -1.0])]),
+    )
+    mpo = build(jnp.ones(6))
+    np.testing.assert_allclose(tnalg.overlap(state, rotated), -1.0, atol=1e-6)
+    np.testing.assert_allclose(tnalg.expectation(rotated, mpo), 6.0, atol=1e-6)
+    np.testing.assert_allclose(jax.jit(tnalg.variance)(rotated, mpo), 0.0, atol=1e-6)
+
+
 def _phase_aligned(candidate, reference):
     return candidate * np.exp(-1j * np.angle(np.vdot(reference, candidate)))
 
