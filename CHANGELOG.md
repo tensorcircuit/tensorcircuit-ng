@@ -14,6 +14,8 @@
 
 - Add the opt-in `diagonal_method="walsh"` to `tc.quantum.PauliStringSum2MVP` for building the Z/I diagonal.
 
+- `torch_interface` now supports `torch.func` transforms (`grad`, `vmap`, `jacrev`, `jacfwd`, `hessian`, ...), higher-order derivatives and pytree arguments. It requires PyTorch 2.0 or above, and 2.4 or above for forward mode.
+
 ### Changed
 
 - `tc.cite()` and the docs now cite the published TensorCircuit-NG whitepaper, Quantum Sci. Technol. 11, 0450h4 (2026).
@@ -31,6 +33,8 @@
 - `tc.experimental.parameter_shift_grad` and `parameter_shift_grad_v2` now work when `argnums` does not start at 0 or is not in increasing order, such as `argnums=1`; they raised `IndexError` or differentiated the wrong argument.
 
 - Fixed Qiskit import for `CCZ`, open-control `CU`, and composite gates like `custom`.
+
+- `torch_interface` with the TensorFlow backend no longer fails on `float64` scalar outputs, or aborts on sliced inputs with `enable_dlpack=True`.
 
 ## v1.11.0
 

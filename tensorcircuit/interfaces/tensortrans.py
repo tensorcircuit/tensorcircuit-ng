@@ -6,6 +6,8 @@ from typing import Any, Callable, Union, Sequence
 from functools import partial, wraps
 import logging
 
+import numpy as np
+
 from ..cons import backend, dtypestr
 from ..gates import Gate
 from ..quantum import QuOperator
@@ -56,7 +58,8 @@ def tensor_to_backend_jittable(t: Tensor) -> Tensor:
 
 
 def numpy_to_tensor(t: Array, backend: Any) -> Tensor:
-    if isinstance(t, int) or isinstance(t, float):
+    # np.float64 scalars are also python floats
+    if isinstance(t, (int, float)) and not isinstance(t, np.generic):
         return t
     return backend.convert_to_tensor(t)
 
@@ -124,14 +127,16 @@ def general_args_to_backend(
     elif isinstance(target_backend, str):
         target_backend = get_backend(target_backend)
     if target_backend.name in ("jax", "tensorflow"):
-        args = backend.tree_map(
-            lambda a: (
-                a.contiguous()
-                if which_backend(a, return_backend=False) == "pytorch"
-                else a
-            ),
-            args,
-        )
+
+        def prepare(a: Tensor) -> Tensor:
+            if which_backend(a, return_backend=False) == "pytorch":
+                a = a.contiguous()
+                # tensorflow aborts the process on unaligned memory, e.g. torch slices
+                if target_backend.name == "tensorflow" and a.data_ptr() % 64:
+                    a = a.clone()
+            return a
+
+        args = backend.tree_map(prepare, args)
     caps = backend.tree_map(tensor_to_dlpack, args)
     try:
         t = backend.tree_map(target_backend.from_dlpack, caps)

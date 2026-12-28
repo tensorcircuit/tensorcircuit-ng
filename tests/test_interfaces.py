@@ -2,6 +2,7 @@
 
 import os
 import sys
+from collections import namedtuple
 from functools import partial
 import pytest
 from pytest_lazyfixture import lazy_fixture as lf
@@ -282,29 +283,163 @@ def test_torch_interface_dlpack_complex(backend):
 
 
 @pytest.mark.skipif(is_torch is False, reason="torch not installed")
-@pytest.mark.xfail(reason="see comment link below")
 @pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
-def test_torch_interface_pytree(backend):
-    # pytree cannot support in pytorch autograd function...
-    # https://github.com/pytorch/pytorch/issues/55509
-    def f4(x):
-        return tc.backend.sum(x["a"] ** 2), tc.backend.sum(x["b"] ** 3)
+@pytest.mark.parametrize("jit", [False, True])
+def test_torch_interface_pytree(backend, jit):
+    def f4(x, y):
+        a = tc.backend.sum(x["a"] ** 2)
+        return {"r1": a, "r2": [tc.backend.sum(x["b"] ** 3 * y[0])]}
 
-    f4_torch = tc.interfaces.torch_interface(f4, jit=False)
-    param4 = {
-        "a": torch.ones([2], requires_grad=True),
-        "b": torch.ones([2], requires_grad=True),
-    }
+    f4_torch = tc.interfaces.torch_interface(f4, jit=jit)
 
-    def f4_post(x):
-        r1, r2 = f4_torch(param4)
-        l4 = r1 + r2
-        return l4
+    def f4_post(x, y):
+        r = f4_torch(x, y)
+        return r["r1"] + r["r2"][0]
 
-    pg = tc.get_backend("pytorch").grad(f4_post)(param4)
-    np.testing.assert_allclose(
-        pg["a"], 2 * np.ones([2]).astype(np.complex64), atol=1e-5
+    param4 = {"a": torch.ones([2]), "b": torch.ones([2])}
+    pg = torch.func.grad(f4_post)(param4, [2 * torch.ones([2])])
+    np.testing.assert_allclose(pg["a"], 2 * np.ones([2]), atol=1e-5)
+    np.testing.assert_allclose(pg["b"], 6 * np.ones([2]), atol=1e-5)
+
+    # different structures with the same repr
+    params1, params2 = namedtuple("Params", "x"), namedtuple("Params", "x")
+    f5_torch = tc.interfaces.torch_interface(
+        lambda p: p.x**2 if isinstance(p, params1) else p.x**3, jit=jit
     )
+    x = 2 * torch.ones([1])
+    np.testing.assert_allclose(f5_torch(params1(x)), [4.0], atol=1e-5)
+    np.testing.assert_allclose(f5_torch(params2(x)), [8.0], atol=1e-5)
+
+
+@pytest.mark.skipif(is_torch is False, reason="torch not installed")
+@pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
+@pytest.mark.parametrize("enable_dlpack", [False, True])
+def test_torch_interface_func_transforms(backend, highp, enable_dlpack):
+    K = tc.backend
+    n = 2
+
+    def f(x, w):
+        c = tc.Circuit(n)
+        for i in range(n):
+            c.rx(i, theta=x[i])
+        c.cnot(0, 1)
+        for i in range(n):
+            c.ry(i, theta=w[i])
+        c.cnot(1, 0)
+        c.rx(0, theta=w[2])
+        return K.stack([K.real(c.expectation_ps(z=[i])) for i in range(n)])
+
+    def loss(x, w):
+        return K.sum(f(x, w)) ** 2
+
+    f_torch = tc.interfaces.torch_interface(f, jit=True, enable_dlpack=enable_dlpack)
+
+    def loss_torch(x, w):
+        return torch.sum(f_torch(x, w)) ** 2
+
+    xnp, wnp = np.array([[0.3, -0.8], [0.5, 1.2], [-0.7, 0.1]]), np.array([0.4, 1.1, 2])
+    xs, w = K.convert_to_tensor(xnp), K.convert_to_tensor(wnp)
+    txs, tw = torch.tensor(xnp), torch.tensor(wnp)
+    x, tx = xs[0], txs[0]
+    F = torch.func
+
+    np.testing.assert_allclose(
+        F.vmap(F.grad(loss_torch, argnums=1), in_dims=(0, None))(txs, tw),
+        K.vmap(K.grad(loss, argnums=1), vectorized_argnums=0)(xs, w),
+        atol=1e-8,
+    )
+    jac = K.jacfwd(f, argnums=1)(x, w)
+    hess = K.jacfwd(K.jacrev(lambda w: f(x, w)))(w)
+    np.testing.assert_allclose(F.jacrev(f_torch, 1)(tx, tw), jac, atol=1e-8)
+    np.testing.assert_allclose(F.jacfwd(f_torch, 1)(tx, tw), jac, atol=1e-8)
+    np.testing.assert_allclose(F.hessian(f_torch, 1)(tx, tw), hess, atol=1e-8)
+    np.testing.assert_allclose(
+        F.jacrev(F.jacrev(f_torch, 1), 1)(tx, tw), hess, atol=1e-8
+    )
+
+    # mixed derivative through the classic interface, as in physics-informed losses
+    tx.requires_grad_()
+    tw.requires_grad_()
+    (gx,) = torch.autograd.grad(loss_torch(tx, tw), tx, create_graph=True)
+    gx.sum().backward()
+    np.testing.assert_allclose(
+        tw.grad, K.grad(lambda w: K.sum(K.grad(loss)(x, w)))(w), atol=1e-8
+    )
+
+
+@pytest.mark.skipif(is_torch is False, reason="torch not installed")
+@pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
+def test_torch_interface_func_complex(backend):
+    def f(x):
+        return x * x * tc.backend.conj(x) * (2 - 1j)
+
+    def f_native(x):
+        return x * x * torch.conj(x) * (2 - 1j)
+
+    def grad_norm(fun):
+        g = torch.func.grad(lambda x: torch.sum(fun(x).imag ** 2))
+        return lambda x: torch.sum(torch.abs(g(x)) ** 2)
+
+    def jvp(fun):
+        return lambda x: torch.func.jvp(fun, (x,), (x * 1j + 1,))[1]
+
+    f_torch = tc.interfaces.torch_interface(f, jit=True)
+    x = torch.tensor([1 + 2j, -0.5 + 1j])
+    for t in [
+        jvp,
+        lambda fun: torch.func.grad(grad_norm(fun)),
+        lambda fun: torch.func.grad(lambda x: torch.sum(jvp(fun)(x).real)),
+    ]:
+        np.testing.assert_allclose(
+            t(f_torch)(x).resolve_conj(), t(f_native)(x).resolve_conj(), rtol=1e-5
+        )
+
+
+@pytest.mark.skipif(is_torch is False, reason="torch not installed")
+@pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
+@pytest.mark.parametrize("nout", [2, 5])
+def test_torch_interface_func_batched_crossing(backend, nout, monkeypatch):
+    # one evaluation on the source backend covers the whole batch of a transform
+    module = sys.modules["tensorcircuit.interfaces.torch"]
+    transfer = module.general_args_to_backend
+    calls = []
+
+    def counted(args, *aux, **kws):
+        if kws.get("target_backend") is None:
+            calls.append(1)
+        return transfer(args, *aux, **kws)
+
+    monkeypatch.setattr(module, "general_args_to_backend", counted)
+    f = tc.interfaces.torch_interface(
+        lambda x: tc.backend.stack([tc.backend.sum(x**i) for i in range(nout)])
+    )
+    g = tc.interfaces.torch_interface(lambda x: (x**2, tc.backend.sum(x)))
+    y, z = torch.func.vmap(g, in_dims=1, out_dims=(1, 0))(torch.ones([3, nout]))
+    np.testing.assert_allclose(y, np.ones([3, nout]))
+    np.testing.assert_allclose(z, 3 * np.ones([nout]))
+    assert len(calls) == 1
+    for transform, expected in [
+        (torch.func.jacrev, 2),
+        (torch.func.jacfwd, 2),
+        (torch.func.hessian, 4),
+    ]:
+        calls.clear()
+        transform(f)(torch.ones([3]))
+        assert len(calls) == expected
+
+
+@pytest.mark.skipif(is_torch is False, reason="torch not installed")
+@pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
+@pytest.mark.parametrize("enable_dlpack", [False, True])
+def test_torch_interface_scalar_and_slice(backend, highp, enable_dlpack):
+    f = tc.interfaces.torch_interface(
+        lambda x: tc.backend.sum(x**2), jit=True, enable_dlpack=enable_dlpack
+    )
+    x = torch.arange(4, dtype=torch.float64, requires_grad=True)
+    y = f(x[1:])
+    y.backward()
+    np.testing.assert_allclose(y.detach(), 14.0)
+    np.testing.assert_allclose(x.grad, [0.0, 2.0, 4.0, 6.0])
 
 
 @pytest.mark.parametrize("backend", [lf("jaxb")])

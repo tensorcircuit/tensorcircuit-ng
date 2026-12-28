@@ -2,16 +2,144 @@
 Interface wraps quantum function as a torch function
 """
 
-from typing import Any, Callable, Dict, Tuple
-from functools import partial
+from typing import Any, Callable, Dict, List, Sequence, Tuple
+from functools import lru_cache, partial
 
 from ..cons import backend
-from ..utils import is_sequence
+from ..backends import get_backend
 from .tensortrans import general_args_to_backend
 
 Tensor = Any
 
-# TODO(@refraction-ray): new paradigm compatible with torch functional transformation
+
+def _torch_function(fun: Callable[..., Any], jit: bool, enable_dlpack: bool) -> Any:
+    """
+    Build the ``torch.autograd.Function`` that evaluates ``fun`` on the source backend.
+
+    The derivative and batching rules never hand torch tensors to the source backend.
+    They apply another Function of the same kind, built for the vjp, jvp or vmap of
+    ``fun``, so that ``torch.func`` has unwrapped all its tensors before any
+    ``forward`` runs, and derivatives of any order stay on the source backend.
+
+    :param fun: function on the source backend with positional tensor arguments and a
+        pytree output
+    :type fun: Callable[..., Any]
+    :param jit: whether to jit ``fun`` and the functions derived from it
+    :type jit: bool
+    :param enable_dlpack: whether transform tensor backend via dlpack
+    :type enable_dlpack: bool
+    :return: Function subclass whose ``apply(*x)`` returns the output leaves followed by
+        the output structure, which is a non-tensor output that torch passes through
+    :rtype: Any
+    """
+    import torch
+
+    # derived functions wrap the bare ``fun``: tensorflow cannot vmap a nested jit
+    evaluate = backend.jit(fun) if jit is True else fun
+
+    build = partial(_torch_function, jit=jit, enable_dlpack=enable_dlpack)
+
+    def differentiable(xs: Sequence[Any]) -> Tuple[int, ...]:
+        return tuple(
+            i
+            for i, x in enumerate(xs)
+            if isinstance(x, torch.Tensor) and (x.is_floating_point() or x.is_complex())
+        )
+
+    def restrict(
+        x: Sequence[Tensor], argnums: Tuple[int, ...], outnums: Tuple[int, ...]
+    ) -> Callable[..., Tuple[Tensor, ...]]:
+        def restricted(*dx: Tensor) -> Tuple[Tensor, ...]:
+            args = list(x)
+            for i, dxi in zip(argnums, dx):
+                args[i] = dxi
+            leaves, _ = backend.tree_flatten(fun(*args))
+            return tuple(leaves[i] for i in outnums)
+
+        return restricted
+
+    @lru_cache(maxsize=None)
+    def vjp_function(n: int, argnums: Tuple[int, ...], outnums: Tuple[int, ...]) -> Any:
+        def vjp_fun(*args: Tensor) -> Tuple[Tensor, ...]:
+            x, v = args[:n], args[n:]
+            # torch cotangents are the complex conjugate of the ones in jax
+            if backend.name == "jax":
+                v = backend.tree_map(backend.conj, v)
+            f = restrict(x, argnums, outnums)
+            _, g = backend.vjp(f, tuple(x[i] for i in argnums), v)
+            if backend.name == "jax":
+                g = backend.tree_map(backend.conj, g)
+            return tuple(g)
+
+        return build(vjp_fun)
+
+    @lru_cache(maxsize=None)
+    def jvp_function(n: int, argnums: Tuple[int, ...], outnums: Tuple[int, ...]) -> Any:
+        def jvp_fun(*args: Tensor) -> Tuple[Tensor, ...]:
+            x, v = args[:n], args[n:]
+            f = restrict(x, argnums, outnums)
+            _, dy = backend.jvp(f, tuple(x[i] for i in argnums), v)
+            return tuple(dy)
+
+        return build(jvp_fun)
+
+    @lru_cache(maxsize=None)
+    def vmap_function(argnums: Tuple[int, ...]) -> Any:
+        def vmap_fun(*args: Tensor) -> Any:
+            return backend.vmap(fun, vectorized_argnums=argnums)(*args)
+
+        return build(vmap_fun)
+
+    class Fun(torch.autograd.Function):  # type: ignore
+        @staticmethod
+        def forward(*x: Any) -> Any:  # type: ignore
+            device = next(xi.device for xi in x if xi is not None)
+            x = backend.tree_map(lambda xi: xi.detach().resolve_conj().resolve_neg(), x)
+            y = evaluate(*general_args_to_backend(x, enable_dlpack=enable_dlpack))
+            leaves, treedef = backend.tree_flatten(y)
+            leaves = general_args_to_backend(
+                leaves, target_backend="pytorch", enable_dlpack=enable_dlpack
+            )
+            return (*[yi.to(device=device) for yi in leaves], treedef)
+
+        @staticmethod
+        def setup_context(ctx: Any, inputs: Any, output: Any) -> None:
+            ctx.save_for_backward(*inputs)
+            ctx.save_for_forward(*inputs)
+            ctx.outnums = differentiable(output)
+            ctx.noutputs = len(output)
+
+        @staticmethod
+        def backward(ctx: Any, *v: Any) -> Any:
+            x = ctx.saved_tensors
+            argnums = tuple(i for i, need in enumerate(ctx.needs_input_grad) if need)
+            f = vjp_function(len(x), argnums, ctx.outnums)
+            g = f.apply(*x, *[v[i] for i in ctx.outnums])
+            r = [None] * len(x)
+            for i, gi in zip(argnums, g):
+                r[i] = gi.to(dtype=x[i].dtype)
+            return tuple(r)
+
+        @staticmethod
+        def jvp(ctx: Any, *v: Any) -> Any:
+            x = ctx.saved_tensors
+            argnums = differentiable(v)
+            f = jvp_function(len(x), argnums, ctx.outnums)
+            dy = f.apply(*x, *[v[i] for i in argnums])
+            r = [None] * ctx.noutputs
+            for i, dyi in zip(ctx.outnums, dy):
+                r[i] = dyi
+            return tuple(r)
+
+        @staticmethod
+        def vmap(info: Any, in_dims: Any, *x: Any) -> Any:  # type: ignore
+            argnums = tuple(i for i, d in enumerate(in_dims) if d is not None)
+            x = tuple(
+                xi if d is None else xi.movedim(d, 0) for xi, d in zip(x, in_dims)
+            )
+            return vmap_function(argnums).apply(*x), 0
+
+    return Fun
 
 
 def torch_interface(
@@ -22,6 +150,16 @@ def torch_interface(
 
     Complex gradients follow PyTorch's conjugate Wirtinger convention,
     including when the wrapped function uses JAX.
+
+    The wrapped function supports higher-order derivatives, in both the classic
+    ``torch.autograd`` style (``create_graph=True``) and with ``torch.func`` transforms
+    such as ``grad``, ``vmap``, ``jacrev``, ``jacfwd`` and ``hessian``. The derivatives
+    and the batched evaluation run on the backend of the quantum function. PyTorch 2.0
+    or above is required, and 2.4 or above for forward mode (``jvp``, ``jacfwd`` and
+    ``hessian``). Under ``torch.func.vmap`` every output carries the batch axis, so
+    ``out_dims=None`` is not supported. Tools that trace torch operations, such as
+    ``torch.func.linearize``, cannot see through the other backend: they record its
+    results as constants.
 
     :Example:
 
@@ -48,7 +186,8 @@ def torch_interface(
 
         print(a.grad)
 
-    :param fun: The quantum function with tensor in and tensor out
+    :param fun: The quantum function with tensor in and tensor out, where the arguments
+        and the output can also be pytrees whose leaves are all tensors
     :type fun: Callable[..., Any]
     :param jit: whether to jit ``fun``, defaults to False
     :type jit: bool, optional
@@ -60,72 +199,30 @@ def torch_interface(
     """
     import torch
 
-    def vjp_fun(x: Tensor, v: Tensor) -> Tuple[Tensor, Tensor]:
-        if backend.name == "jax":
-            v = backend.tree_map(backend.conj, v)
-        y, g = backend.vjp(fun, x, v)
-        if backend.name == "jax":
-            g = backend.tree_map(backend.conj, g)
-        return y, g
+    # matched by equality: a TreeSpec may be unhashable, and different ones can share a repr
+    functions: List[Tuple[Any, Any]] = []
 
-    if jit is True:
-        fun = backend.jit(fun)
-        vjp_fun = backend.jit(vjp_fun)
+    def wrapper(*args: Any) -> Any:
+        leaves: Sequence[Any] = args
+        structure: Any = len(args)
+        f = fun
+        if not all(isinstance(a, torch.Tensor) for a in args):
+            leaves, structure = get_backend("pytorch").tree_flatten(args)
 
-    class Fun(torch.autograd.Function):  # type: ignore
-        @staticmethod
-        def forward(ctx: Any, *x: Any) -> Any:  # type: ignore
-            # ctx.xdtype = [xi.dtype for xi in x]
-            ctx.save_for_backward(*x)
-            x_detached = backend.tree_map(lambda s: s.detach(), x)
-            ctx.xdtype = backend.tree_map(lambda s: s.dtype, x_detached)
-            # (x, )
-            if len(ctx.xdtype) == 1:
-                ctx.xdtype = ctx.xdtype[0]
-            ctx.device = (backend.tree_flatten(x_detached)[0][0]).device
-            x = general_args_to_backend(x_detached, enable_dlpack=enable_dlpack)
-            y = fun(*x)
-            ctx.ydtype = backend.tree_map(lambda s: s.dtype, y)
-            if len(x) == 1:
-                x = x[0]
-            ctx.x = x
-            y = general_args_to_backend(
-                y, target_backend="pytorch", enable_dlpack=enable_dlpack
-            )
-            y = backend.tree_map(lambda s: s.to(device=ctx.device), y)
-            return y
+            def flat_fun(*x: Any) -> Any:
+                return fun(*get_backend("pytorch").tree_unflatten(structure, x))
 
-        @staticmethod
-        def backward(ctx: Any, *grad_y: Any) -> Any:
-            x = ctx.saved_tensors
-            x_detached = backend.tree_map(lambda s: s.detach(), x)
-            x_backend = general_args_to_backend(x_detached, enable_dlpack=enable_dlpack)
-            if len(grad_y) == 1:
-                grad_y = grad_y[0]
-            grad_y = backend.tree_map(lambda s: s.contiguous(), grad_y)
-            grad_y = general_args_to_backend(
-                grad_y, dtype=ctx.ydtype, enable_dlpack=enable_dlpack
-            )
-            if len(x_backend) == 1:
-                x_backend_for_vjp = x_backend[0]
-            else:
-                x_backend_for_vjp = x_backend
+            f = flat_fun
 
-            _, g = vjp_fun(x_backend_for_vjp, grad_y)
-
-            r = general_args_to_backend(
-                g,
-                dtype=ctx.xdtype,
-                target_backend="pytorch",
-                enable_dlpack=enable_dlpack,
-            )
-            r = backend.tree_map(lambda s: s.to(device=ctx.device), r)
-            if not is_sequence(r):
-                return (r,)
-            return r
+        function = next((g for s, g in functions if s == structure), None)
+        if function is None:
+            function = _torch_function(f, jit, enable_dlpack)
+            functions.append((structure, function))
+        *y, treedef = function.apply(*leaves)
+        return backend.tree_unflatten(treedef, y)
 
     # currently, memory transparent dlpack in these ML framework has broken support on complex dtypes
-    return Fun.apply  # type: ignore
+    return wrapper
 
 
 pytorch_interface = torch_interface
