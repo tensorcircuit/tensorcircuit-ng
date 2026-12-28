@@ -1569,6 +1569,33 @@ def test_stim_import_readout_noise_flips_record_only(jaxb, program):
     )
 
 
+def test_zx_expectation_cache_normalization_and_mutation(jaxb):
+    c = StabilizerTCircuit(2, seed=31)
+    c.h(0)
+    c.cnot(0, 1)
+    np.testing.assert_allclose(c.expectation_ps(z=[1, 0]), 1, atol=1e-5)
+    np.testing.assert_allclose(c.expectation_ps(ps=[3, 3]), 1, atol=1e-5)
+    c.x(0)
+    np.testing.assert_allclose(c.expectation_ps(z=[0, 1]), -1, atol=1e-5)
+    c.x_error(0, 0.2)
+    for nmc in [1000, 2000]:
+        np.testing.assert_allclose(c.expectation_ps(z=[0, 1], nmc=nmc), -0.6, atol=0.1)
+    c.delay_instruction(0, duration=10)
+    with pytest.raises(ValueError, match="Unknown instruction name: 'DELAY'"):
+        c.expectation_ps(z=[0, 1])
+
+
+def test_zx_expectation_cache_after_jit(jaxb):
+    circuit = StabilizerTCircuit(1)
+    circuit.x(0)
+
+    def expectation():
+        return circuit.expectation_ps(z=[0])
+
+    np.testing.assert_allclose(tc.backend.jit(expectation)(), -1, atol=1e-6)
+    np.testing.assert_allclose(expectation(), -1, atol=1e-6)
+
+
 def test_zx_cache_after_gate(jaxb):
     c = StabilizerTCircuit(1, seed=42)
     one = jnp.array([1])
