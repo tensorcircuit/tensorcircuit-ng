@@ -13,6 +13,7 @@ from ..translation import (
     qiskit2tc,
     qiskit_from_qasm_str_ordered_measure,
 )
+from .simple_compiler import _check_circuit
 
 
 def _comment_qasm(s: str) -> str:
@@ -132,7 +133,7 @@ def qiskit_compile(
 
     :param circuit: circuit in ``tc.Circuit``, ``tc.SymbolCircuit`` or
         ``qiskit.QuantumCircuit`` form, where the ``inputs`` state of ``tc.Circuit``
-        is prepared by ``initialize``
+        is prepared by ``initialize``. Noise channels and ``leakage=True`` raise an error
     :type circuit: Any
     :param info: info for qubit mappings, defaults to None
     :type info: Optional[Dict[str, Any]], optional
@@ -157,6 +158,7 @@ def qiskit_compile(
     if isinstance(circuit, SymbolCircuit):
         symbols = {str(s): s for s in circuit.free_symbols()}
     if isinstance(circuit, AbstractCircuit):
+        _check_circuit(circuit)  # as noise is dropped by the translation
         circuit = circuit.to_qiskit(enable_instruction=True, enable_inputs=True)
     elif isinstance(circuit, str):
         circuit = qiskit_from_qasm_str_ordered_measure(circuit)

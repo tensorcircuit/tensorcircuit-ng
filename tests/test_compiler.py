@@ -320,17 +320,22 @@ def test_simple_compile_symbol_circuit():
     assert sympy.simplify(c.to_qir()[0]["parameters"]["theta"] - a - b) == 0
 
 
-def test_simple_compile_keeps_channels():
-    # the gates on both sides of a channel cannot be merged
-    c = tc.DMCircuit(2)
+@pytest.mark.parametrize("leakage", [False, True])
+def test_compilers_reject_simulated_noise(leakage):
+    pytest.importorskip("qiskit")
+    c = tc.Circuit(2, leakage=leakage)
     c.x(0)
-    c.amplitudedamping(0, gamma=0.3, p=1.0)
-    c.x(0)
-    c.rx(1, theta=0.4)
-    c.rx(1, theta=0.5)
-    c1, _ = tc.compiler.simple_compiler.simple_compile(c)
-    assert [d["name"] for d in c1.to_qir()].count("amplitude_damping") == 1
-    np.testing.assert_allclose(c1.probability(), c.probability(), atol=1e-5)
+    c.rzz(0, 1, theta=0.4)
+    if not leakage:
+        c.amplitudedamping(0, gamma=0.3, p=1.0)
+    compilers = [
+        tc.compiler.simple_compiler.simple_compile,
+        tc.compiler.qiskit_compiler.qiskit_compile,
+        tc.compiler.default_compile,
+    ]
+    for compiler in compilers:
+        with pytest.raises(ValueError, match="only for simulation"):
+            compiler(c)
 
 
 def test_merge_same_axis_rotation():
