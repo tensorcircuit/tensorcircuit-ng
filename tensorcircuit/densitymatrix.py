@@ -37,8 +37,9 @@ class DMCircuit(BaseCircuit):
         mpo_dminputs: Optional[QuOperator] = None,
         split: Optional[Dict[str, Any]] = None,
         dim: Optional[int] = None,
+        leakage: bool = False,
     ) -> None:
-        """
+        r"""
         The density matrix simulator based on tensornetwork engine.
         Supports unitary evolution with a uniform local dimension ``dim >= 2``.
 
@@ -62,8 +63,17 @@ class DMCircuit(BaseCircuit):
         :type split: Optional[Dict[str, Any]]
         :param dim: Local Hilbert space dimension, defaults to 2.
         :type dim: Optional[int]
+        :param leakage: If True, each qubit has an additional leaked level
+            :math:`\vert 2 \rangle`. The gates and channels are still those of qubits and act
+            trivially on leaked qubits, see also :py:func:`tensorcircuit.channels.leakagechannel`
+            and :py:func:`tensorcircuit.channels.leakedphasechannel`. Input states and
+            observables have dimension 3 for each qubit. Defaults to False.
+        :type leakage: bool
         """
-        self._d = 2 if dim is None else dim
+        if leakage and dim is not None:
+            raise ValueError("`leakage` is for qubits and cannot be used with `dim`.")
+        self._leakage = leakage
+        self._d = 3 if leakage else (2 if dim is None else dim)
         if not empty:
             if (
                 (inputs is None)
@@ -147,6 +157,7 @@ class DMCircuit(BaseCircuit):
             "mpo_dminputs": mpo_dminputs,
             "split": split,
             "dim": dim,
+            "leakage": leakage,
         }
 
         self._qir: List[Dict[str, Any]] = []
@@ -227,7 +238,9 @@ class DMCircuit(BaseCircuit):
         # note the API difference for index arg between DM and DM2
         assert len(kraus) == len(index) or len(index) == 1
         if len(index) == 1:
-            index = [index[0] for _ in range(len(kraus))]
+            index = [index[0]]
+            kraus = self._embed_kraus(kraus)
+            index = index * len(kraus)
         self._contract()
         circuits = []
         for k, i in zip(kraus, index):
@@ -401,6 +414,7 @@ class DMCircuit2(DMCircuit):
         self, kraus: Sequence[Gate], *index: int, **kws: Any
     ) -> None:
         # incompatible API for now
+        kraus = self._embed_kraus(kraus)
         kraus = [
             Gate(
                 backend.cast(

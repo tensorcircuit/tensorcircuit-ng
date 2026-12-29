@@ -154,3 +154,30 @@ def test_general_noisemodel(backend):
     value1 = c.expectation_ps(x=[0], noise_conf=noise_conf, nmc=nmc)
     value2 = dmc.expectation_ps(x=[0], noise_conf=noise_conf)
     np.testing.assert_allclose(value1, value2, atol=1e-2)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("jaxb")])
+@pytest.mark.parametrize("cls", [tc.Circuit, tc.DMCircuit])
+def test_noise_keeps_instructions(backend, cls):
+    c = cls(1)
+    c.x(0)
+    c.measure_instruction(0)
+    c.reset_instruction(0)
+    c.measure_instruction(0)
+    c.detector_instruction([0])
+    c.detector_instruction([1])
+    noise_conf = NoiseConf()
+    noise_conf.add_noise("x", tc.channels.amplitudedampingchannel(0.3, 1.0))
+    noise_conf.add_noise("reset", tc.channels.depolarizingchannel(0.2, 0.0, 0.0))
+    # conditions are only for gates
+    noise_conf.add_noise_by_condition(
+        lambda d: d["name"] == "measure", tc.channels.resetchannel()
+    )
+    assert noise_conf.channel_count(c) == 2
+    noisy = circuit_with_noise(c, noise_conf, status=np.array([0.5, 0.5]))
+    assert isinstance(noisy, cls)
+    expected = np.outer([0.3, 0.7], [0.8, 0.2])
+    np.testing.assert_allclose(noisy.detector_probabilities(), expected, atol=1e-5)
+    if cls is tc.Circuit:
+        samples = tc.backend.numpy(noisy.sample_detector(shots=1000, seed=2))
+        np.testing.assert_allclose(np.mean(samples, axis=0), [0.7, 0.2], atol=0.06)

@@ -49,6 +49,7 @@ class Circuit(BaseCircuit):
         tensors: Optional[Sequence[Tensor]] = None,
         split: Optional[Dict[str, Any]] = None,
         dim: Optional[int] = None,
+        leakage: bool = False,
     ) -> None:
         r"""
         Circuit object based on state simulator.
@@ -69,8 +70,17 @@ class Circuit(BaseCircuit):
         :param split: dict if two qubit gate is ready for split, including parameters for at least one of
             ``max_singular_values`` and ``max_truncation_err``.
         :type split: Optional[Dict[str, Any]]
+        :param leakage: If True, each qubit has an additional leaked level
+            :math:`\vert 2 \rangle`. The gates and channels are still those of qubits and act
+            trivially on leaked qubits, see also :py:func:`tensorcircuit.channels.leakagechannel`
+            and :py:func:`tensorcircuit.channels.leakedphasechannel`. Input states and
+            observables have dimension 3 for each qubit. Defaults to False.
+        :type leakage: bool
         """
-        self._d = 2 if dim is None else dim
+        if leakage and dim is not None:
+            raise ValueError("`leakage` is for qubits and cannot be used with `dim`.")
+        self._leakage = leakage
+        self._d = 3 if leakage else (2 if dim is None else dim)
         self.inputs = inputs
         self.mps_inputs = mps_inputs
         self.split = split
@@ -83,6 +93,7 @@ class Circuit(BaseCircuit):
             "tensors": tensors,
             "split": split,
             "dim": dim,
+            "leakage": leakage,
         }
         if (inputs is None) and (mps_inputs is None) and (tensors is None):
             nodes = self.all_zero_nodes(nqubits, dim=self._d)
@@ -499,6 +510,8 @@ class Circuit(BaseCircuit):
         # general impl from Monte Carlo trajectory depolarizing above
         # still jittable
 
+        kraus = self._embed_kraus(kraus, is_unitary=True)
+
         def index2gate(r: Tensor, kraus: Sequence[Tensor]) -> Tensor:
             # r is int type Tensor of shape []
             l = len(kraus)
@@ -685,6 +698,7 @@ class Circuit(BaseCircuit):
             when the random number will be generated automatically
         :type status: Optional[float], optional
         """
+        kraus = self._embed_kraus(kraus)
         return self._general_kraus_2(
             kraus,
             *index,

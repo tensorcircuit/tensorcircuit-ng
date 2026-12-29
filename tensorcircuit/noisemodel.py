@@ -19,6 +19,10 @@ Tensor = Any
 logger = logging.getLogger(__name__)
 
 
+def _operation_name(d: Dict[str, Any]) -> str:
+    return str(d["name"] if d.get("instruction", False) else d["gatef"].n)
+
+
 class NoiseConf:
     """
     ``Noise Configuration`` class.
@@ -67,20 +71,24 @@ class NoiseConf:
         directly in ``readout_error``; the complementary bit-flip probabilities
         define the per-qubit classical transition matrices applied to sampled
         bitstring probabilities.
+
+        ``gate_name="measure"`` and ``gate_name="reset"`` add the channel after the
+        corresponding instructions.
         """
         if gate_name == "readout":
             assert qubit is None
             self.readout_error = kraus  # type: ignore
             return
 
-        gate_name = AbstractCircuit.standardize_gate(gate_name)
+        if gate_name not in ["measure", "reset"]:
+            gate_name = AbstractCircuit.standardize_gate(gate_name)
         description: Any
 
         if qubit is None:
             description = gate_name
 
             def condition(d: Dict[str, Any]) -> bool:
-                return str(d["gatef"].n) == gate_name
+                return _operation_name(d) == gate_name
 
             if not isinstance(kraus, KrausList):
                 assert len(kraus) == 1
@@ -97,7 +105,7 @@ class NoiseConf:
                     d: Dict[str, Any], _idx: Sequence[Any]
                 ) -> bool:
                     # avoid bad black style because the long is too long
-                    b1 = d["gatef"].n == gate_name
+                    b1 = _operation_name(d) == gate_name
                     b2 = tuple(d["index"]) == tuple(_idx)
                     return b1 and b2
 
@@ -115,14 +123,19 @@ class NoiseConf:
         """
         Add noise based on specified condition
 
-        :param condition: a function to decide if the noise should be added to the qir.
+        :param condition: a function to decide if the noise should be added to the qir,
+            only called for gates and not for instructions such as measurements.
         :type condition: Callable[[Dict[str, Any]], bool]
         :param kraus: the error channel
         :type kraus: KrausList
         :param name: the name of the condition. A metadata that does not affect the numerics.
         :type name: Any
         """
-        self.nc.append((name, condition, kraus))
+
+        def gate_condition(d: Dict[str, Any]) -> bool:
+            return not d.get("instruction", False) and condition(d)
+
+        self.nc.append((name, gate_condition, kraus))
 
     def channel_count(self, c: Circuit) -> int:
         """
@@ -134,11 +147,15 @@ class NoiseConf:
         :rtype: int
         """
         count = 0
-        for d in c.to_qir():
+        for d in c.to_qir(enable_instruction=True):
             for _, condition, _ in self.nc:
                 if condition(d):
                     count += 1
         return count
+
+
+def _identity(x: Any) -> Any:
+    return x
 
 
 def apply_qir_with_noise(
@@ -162,35 +179,28 @@ def apply_qir_with_noise(
     """
     quantum_index = 0
     for d in qir:
-        name = AbstractCircuit.standardize_gate(d["name"])
-
-        if "parameters" not in d:  # paramized gate
+        if d.get("instruction", False):
+            c._add_instruction(d)
+        elif "parameters" not in d:  # paramized gate
+            name = AbstractCircuit.standardize_gate(d["name"])
             c.apply_general_gate_delayed(d["gatef"], name, d["mpo"])(c, *d["index"])
         else:
+            name = AbstractCircuit.standardize_gate(d["name"])
             c.apply_general_variable_gate_delayed(d["gatef"], name, d["mpo"])(
                 c, *d["index"], **d["parameters"]
             )
 
-        if isinstance(c, DMCircuit):
-            for _, condition, krauslist in noise_conf.nc:
-                if condition(d):
-                    c.general_kraus(krauslist, *d["index"])
-        else:
-            for _, condition, krauslist in noise_conf.nc:
-                if condition(d):
-                    if krauslist.is_unitary:
-                        c.unitary_kraus(
-                            krauslist,
-                            *d["index"],
-                            status=status[quantum_index],  # type: ignore
-                        )
-                    else:
-                        c.general_kraus(
-                            krauslist,
-                            *d["index"],
-                            status=status[quantum_index],  # type: ignore
-                        )
-                    quantum_index += 1
+        for _, condition, krauslist in noise_conf.nc:
+            if condition(d):
+                # recorded as a channel, so that detector sampling draws it for each shot
+                c.apply_general_kraus_delayed(
+                    partial(_identity, krauslist), is_unitary=krauslist.is_unitary
+                )(
+                    c,
+                    *d["index"],
+                    status=None if status is None else status[quantum_index],
+                )
+                quantum_index += 1
 
     return c
 
@@ -209,7 +219,7 @@ def circuit_with_noise(
     :return: A newly constructed circuit with noise
     :rtype: AbstractCircuit
     """
-    qir = c.to_qir()
+    qir = c.to_qir(enable_instruction=True)
     cnew: AbstractCircuit
     if isinstance(c, DMCircuit):
         cnew = DMCircuit(**c.circuit_param)

@@ -25,6 +25,7 @@ import tensornetwork as tn
 from . import gates
 from .cons import backend, dtypestr
 from .quantum import QuOperator
+from .channels import embed_kraus
 from .interfaces.tensortrans import tensor_to_numpy
 from .utils import is_sequence
 from .vis import qir2tex
@@ -81,9 +82,15 @@ defined_gates = (
 )
 
 
+def _is_number(x: Any, value: float) -> bool:
+    # never compare tensors, which may be traced
+    return isinstance(x, (int, float)) and x == value
+
+
 class AbstractCircuit:
     _nqubits: int
     _d: int = 2
+    _leakage: bool = False
     _qir: List[Dict[str, Any]]
     _extra_qir: List[Dict[str, Any]]
     inputs: Tensor
@@ -123,6 +130,16 @@ class AbstractCircuit:
         """
         raise NotImplementedError
 
+    def _embed_gate(self, gate: Any) -> Any:
+        # a qubit gate acts trivially when any of its qubits is leaked
+        if (
+            self._leakage
+            and isinstance(gate, tn.Node)
+            and all(d == 2 for d in gate.tensor.shape)
+        ):
+            gate = embed_kraus([gate], is_unitary=True)[0]
+        return gate
+
     @staticmethod
     def apply_general_variable_gate_delayed(
         gatef: Callable[..., Any],
@@ -151,8 +168,13 @@ class AbstractCircuit:
                     vars["n"] = len(index)
             if name == "any" and self._d != 2 and vars.get("dim") is None:
                 vars["dim"] = self._d
+                if self._leakage:
+                    u = vars["unitary"]
+                    u = u.tensor if isinstance(u, tn.Node) else u
+                    if backend.sizen(u) == 4 ** len(index):
+                        vars["dim"] = 2
 
-            gate = gatef(**vars)
+            gate = self._embed_gate(gatef(**vars))
 
             self.apply_general_gate(
                 gate,
@@ -226,7 +248,7 @@ class AbstractCircuit:
                 localname = defaultname
 
             # split = None
-            gate = gatef()
+            gate = self._embed_gate(gatef())
             gate_dict = {"gatef": gatef}
 
             self.apply_general_gate(
@@ -940,7 +962,9 @@ class AbstractCircuit:
             summary[d["name"]] = summary.get(d["name"], 0) + 1
         return summary
 
-    def measure_instruction(self, *index: int, p: float = 0.0) -> None:
+    def measure_instruction(
+        self, *index: int, p: float = 0.0, leaked: float = 1.0
+    ) -> None:
         """
         add a measurement instruction flag, no effect on numerical simulation
 
@@ -949,6 +973,9 @@ class AbstractCircuit:
         :param p: the probability to flip the recorded outcome in detector and measurement
             sampling, i.e. the readout error, the measured qubit is not affected, defaults to 0.0
         :type p: float, optional
+        :param leaked: the probability to record 1 for a leaked qubit in a circuit with
+            ``leakage=True``, defaults to 1.0
+        :type leaked: float, optional
         """
         l = len(self._qir)
         if not hasattr(self, "_measure_counter"):
@@ -962,8 +989,13 @@ class AbstractCircuit:
                 "pos": l,
                 "record_index": self._measure_counter,
             }
-            if p:
-                d["parameters"] = {"p": p}
+            parameters = {}
+            if not _is_number(p, 0):
+                parameters["p"] = p
+            if not _is_number(leaked, 1):
+                parameters["leaked"] = leaked
+            if parameters:
+                d["parameters"] = parameters
             self._measure_counter += 1
             self._extra_qir.append(d)
 
@@ -997,12 +1029,16 @@ class AbstractCircuit:
         """
         raise NotImplementedError("sample_detector is not implemented for this circuit")
 
-    def reset_instruction(self, *index: int) -> None:
+    def reset_instruction(self, *index: int, leaked: float = 0.0) -> None:
         """
         add a reset instruction flag, no effect on numerical simulation
 
         :param index: the corresponding qubits
         :type index: int
+        :param leaked: the probability that a leaked qubit remains leaked in a circuit with
+            ``leakage=True``, defaults to 0.0. A nonzero value connects the qubit before and
+            after the reset, which can make exact detector probabilities much more expensive.
+        :type leaked: float, optional
         """
         l = len(self._qir)
         for ind in index:
@@ -1013,11 +1049,15 @@ class AbstractCircuit:
                 "instruction": True,
                 "pos": l,
             }
+            if not _is_number(leaked, 0):
+                d["parameters"] = {"leaked": leaked}
             self._extra_qir.append(d)
 
     def mr_instruction(self, q: int, p: float = 0.0, **kws: Any) -> None:
         """
-        add a measure-reset instruction flag, no effect on numerical simulation
+        add a measure-reset instruction flag, no effect on numerical simulation, it is
+        :py:meth:`measure_instruction` followed by :py:meth:`reset_instruction`, which have
+        the options for leaked qubits
 
         :param q: the corresponding qubit
         :type q: int
@@ -1439,6 +1479,7 @@ class AbstractCircuit:
         tcqasm = {
             "nqubits": self._nqubits,
             "dim": getattr(self, "_d", 2),
+            "leakage": self._leakage,
             "qir": qir2json(self.to_qir(), simplified=simplified),
             "extra_qir": [dict(inst) for inst in self._extra_qir],
         }
@@ -1556,7 +1597,9 @@ class AbstractCircuit:
         params: Dict[str, Any] = {}
         if "nqubits" in jsonstr:
             params["nqubits"] = jsonstr["nqubits"]  # type: ignore
-        if jsonstr.get("dim", 2) != 2:  # type: ignore
+        if jsonstr.get("leakage", False):  # type: ignore
+            params["leakage"] = True
+        elif jsonstr.get("dim", 2) != 2:  # type: ignore
             params["dim"] = jsonstr["dim"]  # type: ignore
         params.update(circuit_params or {})
         c = cls.from_qir(

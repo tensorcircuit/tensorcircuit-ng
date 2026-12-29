@@ -533,6 +533,27 @@ Density matrix simulator ``tc.DMCircuit`` simulates the noise in a full form, bu
     # (0.931+0j)
 
 
+**Leakage:**
+
+With ``leakage=True``, each qubit of ``tc.Circuit`` and ``tc.DMCircuit`` has an additional leaked level. Gates and channels are still those of qubits, and act trivially when any of their qubits is leaked.
+
+.. code-block:: python
+
+    c = tc.DMCircuit(2, leakage=True)
+    c.x(0)
+    c.leakage(0, p=0.1, ps=0.2)  # |1> leaks with p, and the leaked level returns to |1> with ps
+    c.h(1)
+    c.cz(0, 1)
+    c.leakedphase(0, 1, phi=1.0)  # phase of |1> when the other qubit is leaked
+    c.h(1)
+    c.measure_instruction(1, p=0.01, leaked=0.9)  # a leaked qubit is recorded as 1 with 0.9
+    c.reset_instruction(1)  # also clears the leakage, unless ``leaked`` is given
+    c.detector_instruction([0])
+    c.detector_probabilities()
+
+See ``examples/leakage_noise_fit.py`` for fitting the noise from sampled syndromes.
+
+
 **Experiment with quantum errors:**
 
 Multiple quantum errors can be added on circuit.

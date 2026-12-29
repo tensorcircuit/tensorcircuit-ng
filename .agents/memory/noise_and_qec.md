@@ -21,6 +21,13 @@ Use this file for noise APIs, detector sampling, and stabilizer/QEC workflows.
 - `measure_instruction(..., p=...)` is a readout flip of the record only (a 2x2 confusion node on the record leg, or an extra status draw right after the measurement in trajectories). With measure-without-reset semantics an X error before the measurement is not equivalent, since the flipped state keeps evolving.
 - Use `sample_measurements` for raw readout and `sample_detectors` when the QIR includes detector or observable annotations.
 
+## Leakage
+
+- `leakage=True` is a qubit circuit with one more level, while `dim=3` is a qutrit circuit: `h` is the qubit gate in the former. Qubit gates and channels are embedded so that they act trivially when any of their qubits is leaked; operators given on three levels are applied as they are.
+- Exact detector probabilities use 5 instead of 9 components for each qubit, which is exact only without coherence between the leaked and the qubit levels. A new operation that keeps this property must be allowed in `_build_leakage_tn`, any other operation falls back to the full network.
+- Do not reuse ancilla qubits by hand to save memory: a reset ends the line of the qubit in the network. This is lost with nonzero `leaked` in `reset_instruction`, which connects the qubit before and after the reset.
+- In trajectories the line is cut after each measurement and reset, where the level is known. `status` takes one number for each measurement, reset and channel, and one more for a noisy readout.
+
 ## Post-selection workflow
 
 - Run the full syndrome and decode pipeline for all shots, then post-select with a detector mask afterward.

@@ -16,15 +16,25 @@
 
 - `torch_interface` now supports `torch.func` transforms (`grad`, `vmap`, `jacrev`, `jacfwd`, `hessian`, ...), higher-order derivatives and pytree arguments. It requires PyTorch 2.0 or above, and 2.4 or above for forward mode.
 
+- Add `leakage=True` to `Circuit` and `DMCircuit` for qubits with an extra leaked level, with the channels `leakage` and `leakedphase` and the option `leaked` of `measure_instruction` and `reset_instruction`.
+
+- Readout error `p` of `measure_instruction` can be a traced tensor, and is differentiable in `detector_probabilities` and `outcome_probability`.
+
+- `NoiseConf.add_noise` accepts `"measure"` and `"reset"` to add noise after these instructions.
+
 ### Changed
 
 - `tc.cite()` and the docs now cite the published TensorCircuit-NG whitepaper, Quantum Sci. Technol. 11, 0450h4 (2026).
 
 - Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
 
+- `sample_detector` and `sample_measurements` of `Circuit` use less time and memory for circuits with mid-circuit measurements.
+
 ### Fixed
 
 - `sample_detector` and `sample_measurements` of `Circuit` now draw every noise channel independently for each shot and control it by `seed` and `status`. Non-Pauli channels such as `amplitudedamping` shared one draw in a batch or raised an error with JAX; `status` now takes one number for each channel.
+
+- `circuit_with_noise` now keeps measurements, resets and detectors of the circuit.
 
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
 

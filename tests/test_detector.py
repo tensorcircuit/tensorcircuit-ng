@@ -531,3 +531,147 @@ def test_dm_detector_mr(backend):
     samples = np.asarray(c.sample_detector(batch_size=32, seed=123, allow_state=True))
     assert samples.shape == (32, 1)
     np.testing.assert_array_equal(samples[:, 0], np.ones(32, dtype=bool))
+
+
+def _leakage_circuit(cls, p=0.2, ps=0.3, flip=0.05, one=0.8, stay=0.4, extra=False):
+    c = cls(2, leakage=True)
+    for _ in range(2):
+        c.rx(0, theta=0.7)
+        c.amplitudedamping(0, gamma=0.1, p=1.0)
+        c.leakage(0, p=p, ps=ps)
+        c.h(1)
+        c.cz(0, 1)
+        c.leakedphase(0, 1, phi=1.1)
+        c.h(1)
+        c.leakage(1, p=p, ps=ps)
+        c.measure_instruction(1, p=flip, leaked=one)
+        c.reset_instruction(1, leaked=stay)
+    if extra:  # an operation on three levels
+        c.any(0, unitary=np.eye(3))
+    c.measure_instruction(0)
+    for i in range(3):
+        c.detector_instruction([i])
+    return c
+
+
+def _leakage_reference(p=0.2, ps=0.3, flip=0.05, one=0.8, stay=0.4):
+    # explicit 9 * 9 density matrices for each measurement record
+    def apply(rho, kraus):
+        return sum(k @ rho @ k.conj().T for k in kraus)
+
+    def unit(i, j, x=1.0):
+        m = np.zeros([3, 3], dtype=complex)
+        m[i, j] = x
+        return m
+
+    def qubit_gate(u):
+        m = np.eye(3, dtype=complex)
+        m[:2, :2] = u
+        return m
+
+    eye = np.eye(3)
+    h = np.kron(eye, qubit_gate(np.array([[1, 1], [1, -1]]) / np.sqrt(2)))
+    co, si = np.cos(0.35), np.sin(0.35)
+    rx = np.kron(qubit_gate([[co, -1j * si], [-1j * si, co]]), eye)
+    phase = np.exp(1.1j)
+    cz = np.diag([1, 1, 1, 1, -1, phase, 1, phase, 1])
+    damping = [np.diag([1, np.sqrt(0.9), 0]), unit(0, 1, np.sqrt(0.1)), unit(2, 2)]
+    leakage = [
+        np.diag([1, np.sqrt(1 - p), 0]),
+        unit(2, 1, np.sqrt(p)),
+        unit(1, 2, np.sqrt(ps)),
+        unit(2, 2, np.sqrt(1 - ps)),
+    ]
+    reset = [
+        unit(0, 0),
+        unit(0, 1),
+        unit(0, 2, np.sqrt(1 - stay)),
+        unit(2, 2, np.sqrt(stay)),
+    ]
+    read_one = [flip, 1 - flip, one]
+    states = {(): np.diag([1.0] + [0.0] * 8).astype(complex)}
+    for _ in range(2):
+        new_states = {}
+        for record, rho in states.items():
+            rho = apply(rho, [rx])
+            rho = apply(rho, [np.kron(k, eye) for k in damping])
+            rho = apply(rho, [np.kron(k, eye) for k in leakage])
+            rho = apply(rho, [h @ cz @ h])
+            rho = apply(rho, [np.kron(eye, k) for k in leakage])
+            for m in (0, 1):
+                effect = [np.sqrt(q if m else 1 - q) for q in read_one]
+                projected = [np.kron(eye, unit(i, i, e)) for i, e in enumerate(effect)]
+                rho_m = apply(rho, projected)
+                rho_m = apply(rho_m, [np.kron(eye, k) for k in reset])
+                new_states[record + (m,)] = rho_m
+        states = new_states
+    probs = np.zeros([2, 2, 2])
+    for record, rho in states.items():
+        levels = np.real(np.diag(rho)).reshape([3, 3]).sum(axis=1)
+        probs[record] = [levels[0], levels[1] + levels[2]]
+    return probs
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_leakage_detector_probabilities(backend, highp):
+    expected = _leakage_reference()
+    # the last operation on three levels turns off the compressed network
+    for extra in (False, True):
+        c = _leakage_circuit(tc.DMCircuit, extra=extra)
+        merged_qir = c.to_qir(enable_instruction=True)
+        assert (c._build_leakage_tn(merged_qir) is None) == extra
+        np.testing.assert_allclose(c.detector_probabilities(), expected, atol=1e-8)
+    np.testing.assert_allclose(
+        _leakage_circuit(tc.DMCircuit_reference).outcome_probability([1, 0, 1]),
+        expected[1, 0, 1],
+        atol=1e-8,
+    )
+
+
+@pytest.mark.parametrize("backend", [lf("tfb"), lf("jaxb")])
+def test_leakage_trajectory(backend):
+    samples = _leakage_circuit(tc.Circuit).sample_detector(shots=8000, seed=5)
+    samples = tc.backend.numpy(samples).astype(int)
+    freq = np.bincount(samples @ [4, 2, 1], minlength=8) / 8000
+    np.testing.assert_allclose(freq, _leakage_reference().reshape([-1]), atol=0.025)
+
+
+def test_leakage_parameters_ad(jaxb, highp):
+    def nll(params):
+        c = _leakage_circuit(tc.DMCircuit, *tc.backend.unstack(params))
+        return -tc.backend.log(c.outcome_probability([1, 0, 1]))
+
+    params = np.array([0.2, 0.3, 0.05, 0.8, 0.4])
+    grad = tc.backend.jit(tc.backend.grad(nll))(
+        tc.array_to_tensor(params, dtype="float64")
+    )
+    expected = []
+    for i in range(5):
+        delta = 1e-5 * np.eye(5)[i]
+        probs = [_leakage_reference(*(params + s * delta))[1, 0, 1] for s in (1, -1)]
+        expected.append(-(np.log(probs[0]) - np.log(probs[1])) / 2e-5)
+    np.testing.assert_allclose(grad, expected, atol=1e-6)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("jaxb")])
+def test_leakage_circuit_semantics(backend):
+    c = tc.Circuit(2, leakage=True)
+    c.h(0)
+    c.cx(0, 1)
+    c.any(1, unitary=np.array([[0.0, 1.0], [1.0, 0.0]]))
+    state = tc.backend.numpy(c.state()).reshape([3, 3])
+    expected = np.zeros([3, 3])
+    expected[0, 1] = expected[1, 0] = np.sqrt(0.5)
+    np.testing.assert_allclose(state, expected, atol=1e-5)
+    # leaked qubits are untouched by qubit operations
+    swap_levels = np.eye(3)[[2, 1, 0]]
+    for operation in ("x", "reset"):
+        c = tc.Circuit(1, leakage=True)
+        c.any(0, unitary=swap_levels)
+        getattr(c, operation)(0)
+        level = 2 if operation == "x" else 0  # a reset clears the leakage
+        np.testing.assert_allclose(np.abs(c.state()), np.eye(3)[level], atol=1e-5)
+    restored = tc.Circuit.from_json(tc.Circuit(1, leakage=True).to_json())
+    assert restored.circuit_param["leakage"]
+    with pytest.raises(ValueError):
+        tc.Circuit(1, dim=3, leakage=True)
