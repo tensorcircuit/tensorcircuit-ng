@@ -133,17 +133,27 @@ class AbstractCircuit:
 
     def _embed_gate(self, gate: Any, diagonal: bool = False) -> Any:
         # a qubit gate acts trivially when any of its qubits is leaked
-        if not self._leakage or not self._is_qubit_gate(gate):
+        if not self._is_qubit_gate(gate):
             return gate
-        if diagonal:
-            diag = gate.tensor if isinstance(gate, tn.Node) else gate.copy().eval()
-            return gates.Gate(embed_diagonal(diag))
-        if isinstance(gate, tn.Node):
-            return embed_kraus([gate], is_unitary=True)[0]
+        is_node = isinstance(gate, tn.Node)
         # gates in the form of a network are contracted first
-        dense = embed_kraus([gates.Gate(gate.copy().eval())], is_unitary=True)[0].tensor
+        tensor = gate.tensor if is_node else gate.copy().eval()
+        if diagonal:
+            return gates.Gate(embed_diagonal(tensor))
+        embedded = embed_kraus([tensor], is_unitary=True)[0]
+        if is_node:
+            return embedded
         n = len(gate.out_edges)
-        return QuOperator.from_tensor(dense, range(n), range(n, 2 * n))
+        return QuOperator.from_tensor(embedded.tensor, range(n), range(n, 2 * n))
+
+    def _gate_dim(self, elements: Any, legs: int) -> int:
+        # a leakage circuit takes the elements on qubits or on all three levels
+        if self._leakage:
+            if isinstance(elements, tn.Node):
+                elements = elements.tensor
+            if backend.sizen(gates.array_to_tensor(elements)) == 2**legs:
+                return 2
+        return self._d
 
     @staticmethod
     def apply_general_variable_gate_delayed(
@@ -168,24 +178,18 @@ class AbstractCircuit:
 
             if name in diaggates or localname in diaggates:
                 if "dim" not in vars:
-                    vars["dim"] = self._d
-                    if self._leakage and (
-                        name != "diagonal"
-                        or backend.sizen(gates.array_to_tensor(vars["diag"]))
-                        == 2 ** len(index)
-                    ):
-                        vars["dim"] = 2
+                    if name == "diagonal":
+                        vars["dim"] = self._gate_dim(vars["diag"], len(index))
+                    else:
+                        vars["dim"] = 2 if self._leakage else self._d
                 if name in ["rzm", "cmz"] and "n" not in vars:
                     vars["n"] = len(index)
             if name == "any" and self._d != 2 and vars.get("dim") is None:
-                vars["dim"] = self._d
-                if self._leakage:
-                    u = vars["unitary"]
-                    u = u.tensor if isinstance(u, tn.Node) else gates.array_to_tensor(u)
-                    if backend.sizen(u) == 4 ** len(index):
-                        vars["dim"] = 2
+                vars["dim"] = self._gate_dim(vars["unitary"], 2 * len(index))
 
-            gate = self._embed_gate(gatef(**vars), diagonal)
+            gate = gatef(**vars)
+            if self._leakage:
+                gate = self._embed_gate(gate, diagonal)
 
             self.apply_general_gate(
                 gate,
@@ -259,7 +263,9 @@ class AbstractCircuit:
                 localname = defaultname
 
             # split = None
-            gate = self._embed_gate(gatef())
+            gate = gatef()
+            if self._leakage:
+                gate = self._embed_gate(gate)
             gate_dict = {"gatef": gatef}
 
             self.apply_general_gate(
@@ -526,6 +532,21 @@ class AbstractCircuit:
         c.append_from_qir(qir, allow_channel=allow_channel)
         return c
 
+    def _apply_channel(
+        self, d: Dict[str, Any], status: Optional[Tensor] = None
+    ) -> None:
+        if d.get("channel_f", None) is None:
+            raise ValueError("QIR channel entry is missing `channel_f`.")
+        self.apply_general_kraus_delayed(  # type: ignore
+            d["channel_f"], is_unitary=d.get("channel_unitary", False)
+        )(
+            self,
+            *d["index"],
+            **d.get("channel_parameters", {}),
+            name=d.get("name", None),
+            status=status,
+        )
+
     @staticmethod
     def _apply_qir(
         c: "AbstractCircuit", qir: List[Dict[str, Any]], allow_channel: bool = False
@@ -539,17 +560,7 @@ class AbstractCircuit:
                     )
                     c._qir[-1].update({k: d[k] for k in d if "channel" in k})
                 elif allow_channel:
-                    channel_f = d.get("channel_f", None)
-                    if channel_f is None:
-                        raise ValueError("QIR channel entry is missing `channel_f`.")
-                    channel_parameters = d.get("channel_parameters", {})
-                    kwargs = dict(channel_parameters)
-                    if "name" in d:
-                        kwargs["name"] = d["name"]
-                    channel_unitary = d.get("channel_unitary", False)
-                    c.apply_general_kraus_delayed(channel_f, is_unitary=channel_unitary)(  # type: ignore
-                        c, *d["index"], **kwargs
-                    )
+                    c._apply_channel(d)
                 continue
             if "parameters" not in d:
                 c.apply_general_gate_delayed(d["gatef"], d["name"], mpo=d["mpo"])(

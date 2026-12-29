@@ -12,7 +12,7 @@ from .abstractcircuit import AbstractCircuit
 from . import gates
 from . import Circuit, DMCircuit
 from .cons import backend
-from .channels import KrausList, recorded_kraus
+from .channels import KrausList, kraus_to_qir
 
 Gate = gates.Gate
 Tensor = Any
@@ -178,19 +178,11 @@ def apply_qir_with_noise(
     :rtype: AbstractCircuit
     """
     quantum_index = 0
+    status = None if c.is_dm else status  # nothing is drawn with density matrices
 
     def add_channel(d: Dict[str, Any]) -> None:
-        # recorded as a channel, so that detector sampling draws it for each shot
         nonlocal quantum_index
-        c.apply_general_kraus_delayed(
-            d["channel_f"], is_unitary=d.get("channel_unitary", False)
-        )(
-            c,
-            *d["index"],
-            **d["channel_parameters"],
-            name=d["name"],
-            status=None if status is None else status[quantum_index],
-        )
+        c._apply_channel(d, None if status is None else status[quantum_index])
         quantum_index += 1
 
     for d in qir:
@@ -202,23 +194,8 @@ def apply_qir_with_noise(
             c._apply_qir(c, [d])
 
         for kraus in noise_conf._matched(d):
-            tensors = [
-                gates.array_to_tensor(k.tensor if isinstance(k, tn.Node) else k)
-                for k in kraus
-            ]
-            add_channel(
-                {
-                    "channel_f": recorded_kraus,
-                    "channel_unitary": kraus.is_unitary,
-                    "channel_parameters": {
-                        "kraus": backend.stack(tensors),
-                        "kind": kraus.name,
-                        "is_unitary": kraus.is_unitary,
-                    },
-                    "index": d["index"],
-                    "name": kraus.name,
-                }
-            )
+            # recorded as a channel, so that detector sampling draws it for each shot
+            add_channel(kraus_to_qir(kraus, d["index"]))
 
     return c
 

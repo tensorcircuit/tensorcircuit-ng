@@ -659,6 +659,8 @@ def json_to_tensor(a: Any) -> Any:
 def _value_to_json(v: Any) -> Any:
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
+    if isinstance(v, (list, tuple)) and all(hasattr(x, "shape") for x in v):
+        v = np.array([tensor_to_numpy(x) for x in v])
     return tensor_to_json(v)
 
 

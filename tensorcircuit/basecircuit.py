@@ -667,7 +667,7 @@ class BaseCircuit(AbstractCircuit):
         is_unitary = is_unitary or getattr(kraus, "is_unitary", False)
         return channels.embed_kraus(kraus, is_unitary)
 
-    def _check_recorded(self) -> None:
+    def _check_replayable(self) -> None:
         if not self._recorded:
             raise ValueError(
                 "Detectors and measurement records cannot be rebuilt with operations "
@@ -677,6 +677,11 @@ class BaseCircuit(AbstractCircuit):
     def _check_records(self) -> None:
         if self._d != 2 and not self._leakage:
             raise NotImplementedError("Measurement records are only for qubits.")
+
+    @staticmethod
+    def _pauli_parameters(d: Dict[str, Any]) -> Dict[str, Any]:
+        params = d.get("parameters", {})
+        return {k: params.get(k, d.get(k, 0.0)) for k in ("px", "py", "pz")}
 
     @staticmethod
     def _measure_flips(d: Dict[str, Any]) -> Tuple[Any, Any]:
@@ -695,17 +700,17 @@ class BaseCircuit(AbstractCircuit):
         """probability of each record for each level, with shape [levels, 2]"""
         p0, p1 = self._measure_flips(d)
         ones = [p0, 1 - p1, d.get("parameters", {}).get("leaked", 1.0)][: self._d]
-        one = backend.stack(
-            [backend.cast(backend.convert_to_tensor(x), rdtypestr) for x in ones]
-        )
+        if all(is_number(x) for x in ones):
+            return np.array([[1 - x, x] for x in ones], dtype=npdtype)
+        one = backend.stack([gates.array_to_tensor(x) for x in ones])
         return backend.stack([1 - one, one], axis=1)
 
     def _reset_kraus(self, d: Dict[str, Any]) -> List[Gate]:
         """operators from each level to 0, and one keeping the leaked level if it may stay"""
-        levels = np.eye(self._d, dtype=npdtype)
+        levels = np.eye(3, dtype=npdtype)
         kraus = [Gate(np.outer(levels[0], v)) for v in levels]
         stay = d.get("parameters", {}).get("leaked", None)
-        if self._leakage and stay is not None:
+        if stay is not None:
             stay = backend.cast(backend.convert_to_tensor(stay), dtypestr)
             keep = Gate(np.diag([0, 0, 1]).astype(npdtype))
             kraus = kraus[:2] + [
@@ -719,10 +724,10 @@ class BaseCircuit(AbstractCircuit):
         a reset as the end of the old line, with shape [bond, ket, bra], and the start of
         the new one, with shape [ket, bra, bond]; the bond is 1 unless leakage may stay
         """
-        identity = np.eye(self._d, dtype=npdtype)
+        identity = np.eye(3, dtype=npdtype)
         zero = np.diag(identity[0])
         stay = d.get("parameters", {}).get("leaked", None)
-        if not self._leakage or stay is None:
+        if stay is None:
             old, new = identity[None], zero[..., None]
         else:
             leaked = np.diag(identity[2])
@@ -745,7 +750,7 @@ class BaseCircuit(AbstractCircuit):
                 c += 1
                 if self._is_measurement(d) and self._is_noisy_readout(d):
                     c += 1
-                if name.upper() == "MR" and self._leakage:  # draws also in the reset
+                if name.upper() == "MR":  # draws also in the reset
                     c += 1
         return c
 
@@ -812,7 +817,6 @@ class BaseCircuit(AbstractCircuit):
         on_channel: Optional[Callable[[Dict[str, Any], str], None]] = None,
         on_gate: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_measure: Optional[Callable[[Dict[str, Any], int], None]] = None,
-        on_mr: Optional[Callable[[Dict[str, Any], int], None]] = None,
         on_reset: Optional[Callable[[Dict[str, Any], int], None]] = None,
         on_noise: Optional[Callable[[Dict[str, Any], int], None]] = None,
     ) -> None:
@@ -828,21 +832,11 @@ class BaseCircuit(AbstractCircuit):
                     on_gate(d)
                 continue
 
-            if name in ["MEASURE", "M", "MZ"]:
+            if self._is_measurement(d) or name == "RESET":
                 q = int(d["index"][0])
-                if on_measure is not None:
+                if name != "RESET" and on_measure is not None:
                     on_measure(d, q)
-                continue
-
-            if name == "MR":
-                q = int(d["index"][0])
-                if on_mr is not None:
-                    on_mr(d, q)
-                continue
-
-            if name == "RESET":
-                q = int(d["index"][0])
-                if on_reset is not None:
+                if name in ["MR", "RESET"] and on_reset is not None:
                     on_reset(d, q)
                 continue
 
@@ -869,7 +863,7 @@ class BaseCircuit(AbstractCircuit):
         merged_qir: Sequence[Dict[str, Any]],
         status_row: Optional[Tensor] = None,
     ) -> Tensor:
-        self._check_recorded()
+        self._check_replayable()
         c = type(self)(**self.circuit_param)
         records: List[Tensor] = []
         status_i = 0
@@ -890,15 +884,7 @@ class BaseCircuit(AbstractCircuit):
             return s
 
         def on_channel(d: Dict[str, Any], _: str) -> None:
-            c.apply_general_kraus_delayed(  # type: ignore
-                d["channel_f"], is_unitary=d.get("channel_unitary", False)
-            )(
-                c,
-                *d["index"],
-                **d.get("channel_parameters", {}),
-                name=d["name"],
-                status=next_status(),
-            )
+            c._apply_channel(d, next_status())
 
         def on_gate(d: Dict[str, Any]) -> None:
             self._apply_qir(c, [d], allow_channel=True)  # type: ignore[arg-type]
@@ -914,7 +900,7 @@ class BaseCircuit(AbstractCircuit):
             c._front[q] = nodes[1][0]
             setattr(c, "state_tensor", None)
 
-        def on_measure(d: Dict[str, Any], q: int) -> Tensor:
+        def on_measure(d: Dict[str, Any], q: int) -> None:
             m = backend.cast(c.cond_measurement(q, status=next_status()), "int32")
             # the leaked level is read as 1 up to the readout error
             bit = m
@@ -924,14 +910,13 @@ class BaseCircuit(AbstractCircuit):
             if self._is_noisy_readout(d):
                 p, p1 = self._measure_flips(d)
                 if self._leakage or p is not p1:
-                    readout = self._readout_matrix(d)
+                    readout = backend.real(self._readout_matrix(d))
                     level = backend.cast(backend.onehot(m, self._d), rdtypestr)
                     flips = [readout[i, 0 if i else 1] for i in range(self._d)]
                     p = backend.sum(level * backend.stack(flips))
                 flip = backend.cast(next_status() < p, "int32")  # type: ignore
                 bit = bit + flip - 2 * bit * flip
             records.append(bit)
-            return m
 
         def on_reset(d: Dict[str, Any], q: int) -> None:
             if self._leakage:
@@ -943,26 +928,14 @@ class BaseCircuit(AbstractCircuit):
                 m = c.cond_measurement(q, status=next_status())
                 c.conditional_gate(m, [gates.i(), gates.x()], q)  # type: ignore
 
-        def on_mr(d: Dict[str, Any], q: int) -> None:
-            m = on_measure(d, q)
-            if self._leakage:
-                on_reset(d, q)
-            else:
-                c.conditional_gate(m, [gates.i(), gates.x()], q)  # type: ignore
-
         def on_noise(d: Dict[str, Any], q: int) -> None:
-            params = d.get("parameters", {})
-            px = params.get("px", d.get("px", 0.0))
-            py = params.get("py", d.get("py", 0.0))
-            pz = params.get("pz", d.get("pz", 0.0))
-            c.depolarizing(q, px=px, py=py, pz=pz, status=next_status())  # type: ignore
+            c.depolarizing(q, **self._pauli_parameters(d), status=next_status())  # type: ignore
 
         self._walk_detector_trajectory_qir(
             merged_qir,
             on_channel=on_channel,
             on_gate=on_gate,
             on_measure=on_measure,
-            on_mr=on_mr,
             on_reset=on_reset,
             on_noise=on_noise,
         )
@@ -1117,7 +1090,7 @@ class BaseCircuit(AbstractCircuit):
             record_qubits = self._record_qubits_terminal_measure_only(merged_qir)
             return self._build_detector_tn_wht(record_qubits, resolved_detectors)
 
-        self._check_recorded()
+        self._check_replayable()
         if self._leakage:
             leakage_tn = self._build_leakage_tn(merged_qir)
             if leakage_tn is not None:
@@ -1128,9 +1101,20 @@ class BaseCircuit(AbstractCircuit):
         work._qir = []
         work._extra_qir = []
         record_edges: Dict[int, tn.Edge] = {}
+        measured_so_far = 0
+
+        def add_record(d: Dict[str, Any], edge: tn.Edge) -> None:
+            nonlocal measured_so_far
+            if self._d != 2 or self._is_noisy_readout(d):
+                readout = tn.Node(self._readout_matrix(d))
+                work._nodes.append(readout)
+                edge ^ readout[0]
+                edge = readout[1]
+            record_edges[measured_so_far] = edge
+            measured_so_far += 1
 
         def reset(d: Dict[str, Any], q: int) -> None:
-            if "leaked" in d.get("parameters", {}):
+            if self._leakage and "leaked" in d.get("parameters", {}):
                 old, new = [tn.Node(t) for t in self._reset_tensors(d)]
                 old[1] ^ work._front[q]
                 old[2] ^ work._front[q + n]
@@ -1159,13 +1143,7 @@ class BaseCircuit(AbstractCircuit):
                 qcopy[1] ^ work._front[q + n]
                 work._front[q] = qcopy[2]
                 work._front[q + n] = qcopy[3]
-                edge = qcopy[4]
-                if self._d != 2 or self._is_noisy_readout(d):
-                    readout = backend.cast(self._readout_matrix(d), dtypestr)
-                    work._nodes.append(tn.Node(readout))
-                    edge ^ work._nodes[-1][0]
-                    edge = work._nodes[-1][1]
-                record_edges[len(record_edges)] = edge
+                add_record(d, qcopy[4])
                 if name == "MR":
                     reset(d, q)
                 continue
@@ -1179,11 +1157,7 @@ class BaseCircuit(AbstractCircuit):
 
             if name in ["DEPOLARIZING", "PAULI"]:
                 q = int(d["index"][0])
-                params = d.get("parameters", {})
-                px = params.get("px", d.get("px", 0.0))
-                py = params.get("py", d.get("py", 0.0))
-                pz = params.get("pz", d.get("pz", 0.0))
-                work.depolarizing(q, px=px, py=py, pz=pz)  # type: ignore
+                work.depolarizing(q, **self._pauli_parameters(d))  # type: ignore
                 continue
 
             raise NotImplementedError(
@@ -1227,9 +1201,7 @@ class BaseCircuit(AbstractCircuit):
                     gate = Gate(backend.reshape2(unitary))
                 kraus = [gate]
             elif name in ["DEPOLARIZING", "PAULI"]:
-                params = d.get("parameters", d)
-                p3 = [params.get(k, 0.0) for k in ("px", "py", "pz")]
-                kraus = channels.depolarizingchannel(*p3)
+                kraus = channels.depolarizingchannel(**self._pauli_parameters(d))
             if kraus is not None:
                 leaking = ["leakage", "leakedphase", "pairleakage"]
                 if getattr(kraus, "name", None) not in leaking:
@@ -1279,7 +1251,7 @@ class BaseCircuit(AbstractCircuit):
             elif self._is_measurement(d):
                 q = int(d["index"][0])
                 projector = tn.Node(projectors)
-                readout = tn.Node(backend.cast(self._readout_matrix(d), dtypestr))
+                readout = tn.Node(self._readout_matrix(d))
                 nodes.extend([projector, readout])
                 projector[2] ^ front[q]
                 projector[0] ^ readout[0]

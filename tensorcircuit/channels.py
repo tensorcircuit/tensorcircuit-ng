@@ -609,13 +609,13 @@ def pairleakagechannel(p20: float, p02: float = 0.0) -> Sequence[Gate]:
 
 
 def recorded_kraus(
-    kraus: Tensor, kind: Optional[str] = None, is_unitary: bool = False
+    kraus: Sequence[Tensor], kind: Optional[str] = None, is_unitary: bool = False
 ) -> Sequence[Gate]:
     """
     The Kraus operators as given, to record a channel without the function creating it.
 
-    :param kraus: Kraus operators stacked on the first axis
-    :type kraus: Tensor
+    :param kraus: tensors of the Kraus operators
+    :type kraus: Sequence[Tensor]
     :param kind: name of the channel, defaults to None
     :type kind: Optional[str], optional
     :param is_unitary: whether each operator is proportional to a unitary, defaults to False
@@ -623,8 +623,40 @@ def recorded_kraus(
     :return: Kraus operators
     :rtype: Sequence[Gate]
     """
-    kraus = backend.cast(backend.convert_to_tensor(kraus), dtypestr)
-    return KrausList([Gate(k) for k in backend.unstack(kraus)], kind, is_unitary)
+    # numpy arrays if restored from json
+    kraus = [array_to_tensor(k) if isinstance(k, np.ndarray) else k for k in kraus]
+    return KrausList([Gate(k) for k in kraus], kind, is_unitary)
+
+
+def kraus_to_qir(kraus: Sequence[Gate], index: Sequence[int]) -> Dict[str, Any]:
+    """
+    The qir of a channel given by its Kraus operators.
+
+    :param kraus: Kraus operators
+    :type kraus: Sequence[Gate]
+    :param index: The qubits the channel acts on
+    :type index: Sequence[int]
+    :return: qir of the channel
+    :rtype: Dict[str, Any]
+    """
+    tensors = [
+        k.tensor if isinstance(k, tn.Node) else array_to_tensor(k) for k in kraus
+    ]
+    d = round(backend.sizen(tensors[0]) ** (0.5 / len(index)))
+    name = getattr(kraus, "name", None) or "general_kraus"
+    is_unitary = bool(getattr(kraus, "is_unitary", False))
+    return {
+        "index": index,
+        "name": name,
+        "is_channel": True,
+        "channel_f": recorded_kraus,
+        "channel_parameters": {
+            "kraus": [backend.reshaped(k, d) for k in tensors],
+            "kind": name,
+            "is_unitary": is_unitary,
+        },
+        "channel_unitary": is_unitary,
+    }
 
 
 def embed_kraus(kraus: Sequence[Gate], is_unitary: bool = False) -> Sequence[Gate]:

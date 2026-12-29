@@ -13,7 +13,7 @@ import tensornetwork as tn
 
 from . import gates
 from . import channels
-from .channels import kraus_to_super_gate, recorded_kraus
+from .channels import kraus_to_super_gate, kraus_to_qir
 from .circuit import Circuit
 from .cons import backend, contractor, dtypestr
 from .basecircuit import BaseCircuit
@@ -255,20 +255,8 @@ class DMCircuit(BaseCircuit):
                 self._recorded = False
                 return DMCircuit._apply_kraus(self, kraus, index[0])
             index = index[0][0]
-        kind = getattr(kraus, "name", None)
-        tensors = [
-            gates.array_to_tensor(k.tensor if isinstance(k, tn.Node) else k)
-            for k in kraus
-        ]
-        d = int(np.prod(tensors[0].shape) ** (0.5 / len(index)) + 0.5)
-        self.apply_general_kraus_delayed(recorded_kraus)(
-            self,
-            *index,
-            kraus=backend.stack([backend.reshaped(k, d) for k in tensors]),
-            kind=kind,
-            is_unitary=bool(getattr(kraus, "is_unitary", False)),
-            name=name or kind or "general_kraus",
-        )
+        d = kraus_to_qir(kraus, index)
+        self._apply_channel(dict(d, name=name or d["name"]))
 
     general_kraus = apply_general_kraus
 
@@ -278,9 +266,8 @@ class DMCircuit(BaseCircuit):
         # note the API difference for index arg between DM and DM2
         assert len(kraus) == len(index) or len(index) == 1
         if len(index) == 1:
-            index = [index[0]]
             kraus = self._embed_kraus(kraus)
-            index = index * len(kraus)
+            index = [index[0]] * len(kraus)
         self._contract()
         circuits = []
         for k, i in zip(kraus, index):
