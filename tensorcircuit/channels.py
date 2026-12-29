@@ -557,6 +557,25 @@ def leakedphasechannel(phi: float) -> Sequence[Gate]:
     return KrausList([Gate(unitary)], name="leakedphase", is_unitary=True)
 
 
+def recorded_kraus(
+    kraus: Tensor, kind: Optional[str] = None, is_unitary: bool = False
+) -> Sequence[Gate]:
+    """
+    The Kraus operators as given, to record a channel without the function creating it.
+
+    :param kraus: Kraus operators stacked on the first axis
+    :type kraus: Tensor
+    :param kind: name of the channel, defaults to None
+    :type kind: Optional[str], optional
+    :param is_unitary: whether each operator is proportional to a unitary, defaults to False
+    :type is_unitary: bool, optional
+    :return: Kraus operators
+    :rtype: Sequence[Gate]
+    """
+    kraus = backend.cast(backend.convert_to_tensor(kraus), dtypestr)
+    return KrausList([Gate(k) for k in backend.unstack(kraus)], kind, is_unitary)
+
+
 def embed_kraus(kraus: Sequence[Gate], is_unitary: bool = False) -> Sequence[Gate]:
     """
     Embed qubit operators into qubits with a leaked level. The channel acts trivially

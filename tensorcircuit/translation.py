@@ -677,7 +677,8 @@ def qir2json(
     Each gate dict has ``name``, ``qubits``, optional ``parameters``, ``mpo``,
     ``diagonal``, ``gatef`` (the gate function name if different from ``name``)
     and ``tensor``, the gate tensor; a channel dict has ``is_channel``,
-    ``channel`` (the channel function name), ``unitary`` and ``parameters``.
+    ``channel`` (the channel function name), ``unitary``, ``parameters`` and, for a
+    state circuit, ``drawn``, the gate drawn from the channel.
 
     :param qir: the quantum intermediate representation of a circuit
     :type qir: List[Dict[str, Any]]
@@ -703,6 +704,8 @@ def qir2json(
                     for k, v in r.get("channel_parameters", {}).items()
                 },
             )
+            if "gate" in r:
+                item["drawn"] = tensor_to_json(r["gate"].tensor)
             records.append(item)
             continue
         gatef = getattr(r["gatef"], "n", None) or r["gatef"].__name__
@@ -743,6 +746,13 @@ def json2qir(tcqasm: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 channel_parameters=params,
                 channel_unitary=d.get("unitary", False),
             )
+            if "drawn" in d:
+                drawn = json_to_tensor(d["drawn"])
+                dim = backend.shape_tuple(drawn)[0]
+                item.update(
+                    gatef=getattr(gates, "any"),
+                    parameters={"unitary": drawn, "dim": dim},
+                )
         else:
             item.update(
                 gatef=getattr(gates, d.get("gatef", d["name"])),

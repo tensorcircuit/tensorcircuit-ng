@@ -672,16 +672,17 @@ class BaseCircuit(AbstractCircuit):
             raise NotImplementedError("Measurement records are only for qubits.")
 
     @staticmethod
-    def _is_noisy_readout(d: Dict[str, Any]) -> bool:
-        params = d.get("parameters", {})
-        p = params.get("p", d.get("p", 0.0))
-        return not _is_number(p, 0) or "leaked" in params
+    def _measure_flip(d: Dict[str, Any]) -> Any:
+        return d.get("parameters", {}).get("p", d.get("p", 0.0))
+
+    def _is_noisy_readout(self, d: Dict[str, Any]) -> bool:
+        leaked = self._leakage and "leaked" in d.get("parameters", {})
+        return leaked or not _is_number(self._measure_flip(d), 0)
 
     def _readout_matrix(self, d: Dict[str, Any]) -> Tensor:
         """probability of each record for each level, with shape [levels, 2]"""
-        params = d.get("parameters", {})
-        p = params.get("p", d.get("p", 0.0))
-        ones = [p, 1 - p, params.get("leaked", 1.0)][: self._d]
+        p = self._measure_flip(d)
+        ones = [p, 1 - p, d.get("parameters", {}).get("leaked", 1.0)][: self._d]
         one = backend.stack(
             [backend.cast(backend.convert_to_tensor(x), rdtypestr) for x in ones]
         )
@@ -732,7 +733,7 @@ class BaseCircuit(AbstractCircuit):
                 c += 1
                 if self._is_measurement(d) and self._is_noisy_readout(d):
                     c += 1
-                if name.upper() == "MR":  # the reset after the measurement
+                if name.upper() == "MR" and self._leakage:  # draws also in the reset
                     c += 1
         return c
 
@@ -876,21 +877,22 @@ class BaseCircuit(AbstractCircuit):
             return s
 
         def on_channel(d: Dict[str, Any], _: str) -> None:
-            d = {
-                **d,
-                "channel_parameters": {
-                    **d.get("channel_parameters", {}),
-                    "status": next_status(),
-                },
-            }
-            self._apply_qir(c, [d], allow_channel=True)  # type: ignore[arg-type]
+            c.apply_general_kraus_delayed(  # type: ignore
+                d["channel_f"], is_unitary=d.get("channel_unitary", False)
+            )(
+                c,
+                *d["index"],
+                **d.get("channel_parameters", {}),
+                name=d["name"],
+                status=next_status(),
+            )
 
         def on_gate(d: Dict[str, Any]) -> None:
             self._apply_qir(c, [d], allow_channel=True)  # type: ignore[arg-type]
 
         def cut(q: int, level: Tensor) -> None:
-            # the line is in a known level, so it can be ended and started again, which
-            # disconnects the network
+            # a line in a known level can be ended and started again, which disconnects
+            # the network and saves much memory with three levels
             v = backend.cast(backend.onehot(level, self._d), dtypestr)
             nodes = [tn.Node(v), tn.Node(v)]
             c.coloring_nodes(nodes, flag="gate")
@@ -899,28 +901,41 @@ class BaseCircuit(AbstractCircuit):
             c._front[q] = nodes[1][0]
             setattr(c, "state_tensor", None)
 
-        def on_measure(d: Dict[str, Any], q: int) -> None:
+        def on_measure(d: Dict[str, Any], q: int) -> Tensor:
             m = backend.cast(c.cond_measurement(q, status=next_status()), "int32")
-            cut(q, m)
-            bit = backend.cast(m > 0, "int32")
+            # the leaked level is read as 1 up to the readout error
+            bit = m
+            if self._leakage:
+                cut(q, m)
+                bit = backend.cast(m > 0, "int32")
             if self._is_noisy_readout(d):
-                readout = self._readout_matrix(d)
-                flips = [readout[i, int(i == 0)] for i in range(self._d)]
-                level = backend.cast(backend.onehot(m, self._d), rdtypestr)
-                p = backend.sum(level * backend.stack(flips))
+                p = self._measure_flip(d)
+                if self._leakage:
+                    readout = self._readout_matrix(d)
+                    level = backend.cast(backend.onehot(m, self._d), rdtypestr)
+                    flips = [readout[0, 1], readout[1, 0], readout[2, 0]]
+                    p = backend.sum(level * backend.stack(flips))
                 flip = backend.cast(next_status() < p, "int32")  # type: ignore
                 bit = bit + flip - 2 * bit * flip
             records.append(bit)
+            return m
 
         def on_reset(d: Dict[str, Any], q: int) -> None:
-            kraus = self._reset_kraus(d)
-            m = c.general_kraus(kraus, q, status=next_status(), name="reset")  # type: ignore
-            # only the last operator, if any, keeps the leaked level
-            cut(q, 2 * backend.cast(m == self._d, "int32"))
+            if self._leakage:
+                kraus = self._reset_kraus(d)
+                m = c.general_kraus(kraus, q, status=next_status(), name="reset")  # type: ignore
+                # only the last operator, if any, keeps the leaked level
+                cut(q, 2 * backend.cast(m == self._d, "int32"))
+            else:
+                m = c.cond_measurement(q, status=next_status())
+                c.conditional_gate(m, [gates.i(), gates.x()], q)  # type: ignore
 
         def on_mr(d: Dict[str, Any], q: int) -> None:
-            on_measure(d, q)
-            on_reset(d, q)
+            m = on_measure(d, q)
+            if self._leakage:
+                on_reset(d, q)
+            else:
+                c.conditional_gate(m, [gates.i(), gates.x()], q)  # type: ignore
 
         def on_noise(d: Dict[str, Any], q: int) -> None:
             params = d.get("parameters", {})

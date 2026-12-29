@@ -512,8 +512,6 @@ class Circuit(BaseCircuit):
         # general impl from Monte Carlo trajectory depolarizing above
         # still jittable
 
-        kraus = self._embed_kraus(kraus, is_unitary=True)
-
         def index2gate(r: Tensor, kraus: Sequence[Tensor]) -> Tensor:
             # r is int type Tensor of shape []
             l = len(kraus)
@@ -542,6 +540,7 @@ class Circuit(BaseCircuit):
         name: Optional[str] = None,
     ) -> Tensor:  # DRY
         sites = len(index)
+        kraus = self._embed_kraus(kraus, is_unitary=True)
         kraus = [k.tensor if isinstance(k, tn.Node) else k for k in kraus]
         kraus = [gates.array_to_tensor(k) for k in kraus]
         kraus = [backend.reshapem(k) for k in kraus]

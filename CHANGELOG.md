@@ -28,13 +28,13 @@
 
 - Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
 
-- `sample_detector` and `sample_measurements` of `Circuit` use less time and memory for circuits with mid-circuit measurements.
+- `copy`, `append`, `prepend` and JSON of `Circuit` now keep noise channels, which were dropped.
 
 ### Fixed
 
 - `sample_detector` and `sample_measurements` of `Circuit` now draw every noise channel independently for each shot and control it by `seed` and `status`. Non-Pauli channels such as `amplitudedamping` shared one draw in a batch or raised an error with JAX; `status` now takes one number for each channel.
 
-- `circuit_with_noise` now keeps measurements, resets and detectors of the circuit.
+- `circuit_with_noise` now keeps measurements, resets, detectors and existing noise channels of the circuit, and works with `diagonal`, `rzm` and `cmz`. `NoiseConf.channel_count` and `status` include the existing channels.
 
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
 

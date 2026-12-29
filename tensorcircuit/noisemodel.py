@@ -12,7 +12,7 @@ from .abstractcircuit import AbstractCircuit
 from . import gates
 from . import Circuit, DMCircuit
 from .cons import backend
-from .channels import KrausList
+from .channels import KrausList, recorded_kraus
 
 Gate = gates.Gate
 Tensor = Any
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _operation_name(d: Dict[str, Any]) -> str:
-    return str(d["name"] if d.get("instruction", False) else d["gatef"].n)
+    return str(getattr(d.get("gatef"), "n", d["name"]))
 
 
 class NoiseConf:
@@ -146,16 +146,16 @@ class NoiseConf:
         :return: the count
         :rtype: int
         """
-        count = 0
-        for d in c.to_qir(enable_instruction=True):
-            for _, condition, _ in self.nc:
-                if condition(d):
-                    count += 1
-        return count
+        return sum(
+            bool(d.get("is_channel", False)) + len(self._matched(d))
+            for d in c.to_qir(enable_instruction=True)
+        )
 
-
-def _identity(x: Any) -> Any:
-    return x
+    def _matched(self, d: Dict[str, Any]) -> List[KrausList]:
+        """The noise channels after a gate or an instruction, none after another channel."""
+        if d.get("is_channel", False):
+            return []
+        return [kraus for _, condition, kraus in self.nc if condition(d)]
 
 
 def apply_qir_with_noise(
@@ -178,29 +178,44 @@ def apply_qir_with_noise(
     :rtype: AbstractCircuit
     """
     quantum_index = 0
+
+    def add_channel(d: Dict[str, Any]) -> None:
+        # recorded as a channel, so that detector sampling draws it for each shot
+        nonlocal quantum_index
+        c.apply_general_kraus_delayed(
+            d["channel_f"], is_unitary=d.get("channel_unitary", False)
+        )(
+            c,
+            *d["index"],
+            **d["channel_parameters"],
+            name=d["name"],
+            status=None if status is None else status[quantum_index],
+        )
+        quantum_index += 1
+
     for d in qir:
         if d.get("instruction", False):
             c._add_instruction(d)
-        elif "parameters" not in d:  # paramized gate
-            name = AbstractCircuit.standardize_gate(d["name"])
-            c.apply_general_gate_delayed(d["gatef"], name, d["mpo"])(c, *d["index"])
+        elif d.get("is_channel", False):
+            add_channel(d)
         else:
-            name = AbstractCircuit.standardize_gate(d["name"])
-            c.apply_general_variable_gate_delayed(d["gatef"], name, d["mpo"])(
-                c, *d["index"], **d["parameters"]
-            )
+            c._apply_qir(c, [d])
 
-        for _, condition, krauslist in noise_conf.nc:
-            if condition(d):
-                # recorded as a channel, so that detector sampling draws it for each shot
-                c.apply_general_kraus_delayed(
-                    partial(_identity, krauslist), is_unitary=krauslist.is_unitary
-                )(
-                    c,
-                    *d["index"],
-                    status=None if status is None else status[quantum_index],
-                )
-                quantum_index += 1
+        for kraus in noise_conf._matched(d):
+            tensors = [gates.array_to_tensor(k.tensor) for k in kraus]
+            add_channel(
+                {
+                    "channel_f": recorded_kraus,
+                    "channel_unitary": kraus.is_unitary,
+                    "channel_parameters": {
+                        "kraus": backend.stack(tensors),
+                        "kind": kraus.name,
+                        "is_unitary": kraus.is_unitary,
+                    },
+                    "index": d["index"],
+                    "name": kraus.name,
+                }
+            )
 
     return c
 

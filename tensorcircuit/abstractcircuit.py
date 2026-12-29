@@ -175,7 +175,8 @@ class AbstractCircuit:
                     vars["dim"] = self._d
                     if self._leakage and (
                         name != "diagonal"
-                        or backend.sizen(vars["diag"]) == 2 ** len(index)
+                        or backend.sizen(gates.array_to_tensor(vars["diag"]))
+                        == 2 ** len(index)
                     ):
                         vars["dim"] = 2
                 if name in ["rzm", "cmz"] and "n" not in vars:
@@ -184,7 +185,7 @@ class AbstractCircuit:
                 vars["dim"] = self._d
                 if self._leakage:
                     u = vars["unitary"]
-                    u = u.tensor if isinstance(u, tn.Node) else u
+                    u = u.tensor if isinstance(u, tn.Node) else gates.array_to_tensor(u)
                     if backend.sizen(u) == 4 ** len(index):
                         vars["dim"] = 2
 
@@ -504,7 +505,8 @@ class AbstractCircuit:
         :param circuit_params: Extra circuit parameters.
         :type circuit_params: Optional[Dict[str, Any]]
         :param allow_channel: Whether to replay noise channels. If False, channel
-            entries are omitted, defaults to False.
+            entries are omitted, defaults to False. A state circuit keeps the outcome
+            of a channel if it is already drawn in the qir.
         :type allow_channel: bool, optional
         :return: The circuit have same gates and instructions in the qir.
         :rtype: Circuit
@@ -534,7 +536,13 @@ class AbstractCircuit:
     ) -> "AbstractCircuit":
         for d in qir:
             if d.get("is_channel", False):
-                if allow_channel:
+                if allow_channel and "gatef" in d and not getattr(c, "is_dm", False):
+                    # the gate drawn in a trajectory is kept together with its channel
+                    c.apply_general_variable_gate_delayed(d["gatef"], d["name"])(
+                        c, *d["index"], **d["parameters"], split=d.get("split")
+                    )
+                    c._qir[-1].update({k: d[k] for k in d if "channel" in k})
+                elif allow_channel:
                     channel_f = d.get("channel_f", None)
                     if channel_f is None:
                         raise ValueError("QIR channel entry is missing `channel_f`.")
@@ -747,6 +755,8 @@ class AbstractCircuit:
         """
         if circuit_params is None:
             circuit_params = {}
+        if self._leakage:
+            circuit_params = {"leakage": True, **circuit_params}
         if "nqubits" not in circuit_params:
             if n is not None:
                 circuit_params["nqubits"] = n
@@ -819,6 +829,17 @@ class AbstractCircuit:
         if cls._is_record_instruction(d) or "index" not in d:
             return dict(d)
         return dict(d, index=[mapping[i] for i in d["index"]])
+
+    @staticmethod
+    def _undrawn(qir: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Copy the qir without the outcomes drawn for the channels, whose probabilities
+        depend on the state.
+        """
+        return [
+            {k: v for k, v in d.items() if k != "gatef" or not d.get("is_channel")}
+            for d in qir
+        ]
 
     def _shift_records(self, qir: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
@@ -1616,13 +1637,13 @@ class AbstractCircuit:
         elif jsonstr.get("dim", 2) != 2:  # type: ignore
             params["dim"] = jsonstr["dim"]  # type: ignore
         params.update(circuit_params or {})
-        c = cls.from_qir(
-            cls._merge_extra_qir(
-                json2qir(jsonstr["qir"]), jsonstr.get("extra_qir", [])  # type: ignore
-            ),
-            params,
-            allow_channel=getattr(cls, "is_dm", False),
+        qir = cls._merge_extra_qir(
+            json2qir(jsonstr["qir"]), jsonstr.get("extra_qir", [])  # type: ignore
         )
+        if not getattr(cls, "is_dm", False):
+            # a state circuit only has the channels with a drawn outcome
+            qir = [d for d in qir if not d.get("is_channel", False) or "gatef" in d]
+        c = cls.from_qir(qir, params, allow_channel=True)
         return c
 
     @classmethod
@@ -1700,7 +1721,8 @@ class AbstractCircuit:
 
     def prepend(self, c: "AbstractCircuit") -> "AbstractCircuit":
         """
-        Prepend circuit ``c`` in place, preserving channels for density-matrix circuits.
+        Prepend circuit ``c`` in place, preserving noise channels. In a state circuit those
+        of this circuit are drawn again, as they act on another state.
         The measurements of this circuit are recorded after the classical bits of ``c``,
         and its detectors keep referring to its own measurements.
 
@@ -1711,9 +1733,9 @@ class AbstractCircuit:
         """
         newc = self.from_qir(
             c.to_qir(enable_instruction=True)
-            + c._shift_records(self.to_qir(enable_instruction=True)),
+            + self._undrawn(c._shift_records(self.to_qir(enable_instruction=True))),
             self.circuit_param,
-            allow_channel=getattr(self, "is_dm", False),
+            allow_channel=True,
         )
         self.__dict__.update(newc.__dict__)
         return self
@@ -1724,7 +1746,8 @@ class AbstractCircuit:
         """
         Append circuit ``c`` after this circuit in place.
 
-        Noise channels are preserved for density-matrix circuits. The measurements
+        Noise channels are preserved, in a state circuit those of ``c`` are drawn
+        again, as they act on another state. The measurements
         of ``c`` are recorded after the classical bits of this circuit, and its
         detectors keep referring to its own measurements.
 
@@ -1756,22 +1779,22 @@ class AbstractCircuit:
         if indices is not None:
             later = [self._remap_qubits(d, indices) for d in later]
         newc = self.from_qir(
-            self.to_qir(enable_instruction=True) + later,
+            self.to_qir(enable_instruction=True) + self._undrawn(later),
             self.circuit_param,
-            allow_channel=getattr(self, "is_dm", False),
+            allow_channel=True,
         )
         self.__dict__.update(newc.__dict__)
         return self
 
     def copy(self) -> "AbstractCircuit":
         """
-        Copy the circuit with its instructions, preserving noise channels for
-        density-matrix circuits.
+        Copy the circuit with its instructions and noise channels, whose drawn
+        outcomes are kept in a state circuit.
         """
         return self.from_qir(
             self.to_qir(enable_instruction=True),
             self.circuit_param,
-            allow_channel=getattr(self, "is_dm", False),
+            allow_channel=True,
         )
 
     def expectation(

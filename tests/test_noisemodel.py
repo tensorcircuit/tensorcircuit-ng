@@ -181,3 +181,49 @@ def test_noise_keeps_instructions(backend, cls):
     if cls is tc.Circuit:
         samples = tc.backend.numpy(noisy.sample_detector(shots=1000, seed=2))
         np.testing.assert_allclose(np.mean(samples, axis=0), [0.7, 0.2], atol=0.06)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+@pytest.mark.parametrize("cls", [tc.Circuit, tc.DMCircuit])
+def test_noise_with_existing_channels(backend, cls):
+    c = cls(2, leakage=True)
+    c.x(0)
+    c.leakage(0, p=1.0)
+    c.diagonal(0, 1, diag=np.array([1.0, 1.0, 1.0, -1.0]))
+    c.reset_instruction(0)
+    c.measure_instruction(0)
+    c.detector_instruction([0])
+    noise_conf = NoiseConf()
+    noise_conf.add_noise("x", tc.channels.amplitudedampingchannel(0.3, 1.0))
+    noise_conf.add_noise("diagonal", tc.channels.leakedphasechannel(0.3))
+    noise_conf.add_noise("reset", tc.channels.depolarizingchannel(0.2, 0.0, 0.0))
+    assert noise_conf.channel_count(c) == 4
+    status = tc.array_to_tensor(np.array([0.5, 0.5, 0.5, 0.5]), dtype="float32")
+    noisy = circuit_with_noise(c, noise_conf, status=status)
+    for restored in (noisy, noisy.copy(), cls.from_json(noisy.to_json())):
+        assert restored.gate_count() == noisy.gate_count()
+        np.testing.assert_allclose(
+            tc.backend.numpy(restored.detector_probabilities()), [0.8, 0.2], atol=1e-5
+        )
+        np.testing.assert_allclose(
+            tc.backend.numpy(restored.state()),
+            tc.backend.numpy(noisy.state()),
+            atol=1e-5,
+        )
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("jaxb")])
+def test_channel_outcome_in_rebuilt_circuits(backend):
+    damped = tc.Circuit(1)
+    damped.amplitudedamping(0, gamma=1.0, p=1.0)
+    # the outcome drawn from |0> is impossible in |1>
+    c = tc.Circuit(1)
+    c.x(0)
+    c.append(damped)
+    np.testing.assert_allclose(c.probability(), [1.0, 0.0], atol=1e-5)
+    leaked = tc.DMCircuit(1, leakage=True)
+    leaked.x(0)
+    leaked.leakage(0, p=1.0)
+    mapped = leaked.initial_mapping({0: 1}, n=2)
+    np.testing.assert_allclose(mapped.probability()[2], 1.0, atol=1e-5)
+    np.testing.assert_allclose(leaked.to_circuit().probability(), [0, 1, 0], atol=1e-5)

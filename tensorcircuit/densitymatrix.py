@@ -402,6 +402,8 @@ class DMCircuit(BaseCircuit):
         :return: Circuit with no noise
         :rtype: Circuit
         """
+        if self._leakage:
+            circuit_params = {"leakage": True, **(circuit_params or {})}
         qir = self.to_qir()
         c = Circuit.from_qir(qir, circuit_params)
         return c  # type: ignore
