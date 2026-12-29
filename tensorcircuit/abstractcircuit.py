@@ -998,7 +998,10 @@ class AbstractCircuit:
         return summary
 
     def measure_instruction(
-        self, *index: int, p: float = 0.0, leaked: float = 1.0
+        self,
+        *index: int,
+        p: Union[float, Sequence[float]] = 0.0,
+        leaked: float = 1.0,
     ) -> None:
         """
         add a measurement instruction flag, no effect on numerical simulation
@@ -1006,8 +1009,9 @@ class AbstractCircuit:
         :param index: the corresponding qubits
         :type index: int
         :param p: the probability to flip the recorded outcome in detector and measurement
-            sampling, i.e. the readout error, the measured qubit is not affected, defaults to 0.0
-        :type p: float, optional
+            sampling, i.e. the readout error, the measured qubit is not affected. Two numbers
+            are the probabilities to flip the outcomes 0 and 1, defaults to 0.0
+        :type p: Union[float, Sequence[float]], optional
         :param leaked: the probability to record 1 for a leaked qubit in a circuit with
             ``leakage=True``, defaults to 1.0
         :type leaked: float, optional
@@ -1088,7 +1092,9 @@ class AbstractCircuit:
                 d["parameters"] = {"leaked": leaked}
             self._extra_qir.append(d)
 
-    def mr_instruction(self, q: int, p: float = 0.0, **kws: Any) -> None:
+    def mr_instruction(
+        self, q: int, p: Union[float, Sequence[float]] = 0.0, **kws: Any
+    ) -> None:
         """
         add a measure-reset instruction flag, no effect on numerical simulation, it is
         :py:meth:`measure_instruction` followed by :py:meth:`reset_instruction`, which have
@@ -1098,7 +1104,7 @@ class AbstractCircuit:
         :type q: int
         :param p: the probability to flip the recorded outcome, see :py:meth:`measure_instruction`,
             defaults to 0.0
-        :type p: float, optional
+        :type p: Union[float, Sequence[float]], optional
         """
         self.measure_instruction(q, p=p)
         self.reset_instruction(q)
@@ -1518,10 +1524,12 @@ class AbstractCircuit:
             "qir": qir2json(self.to_qir(), simplified=simplified),
             "extra_qir": [dict(inst) for inst in self._extra_qir],
         }
+        # the parameters of instructions may be tensors
+        result = json.dumps(tcqasm, default=lambda t: tensor_to_numpy(t).tolist())
         if file is not None:
             with open(file, "w") as f:
-                json.dump(tcqasm, f)
-        return json.dumps(tcqasm)
+                f.write(result)
+        return result
 
     @classmethod
     def from_qsim_file(

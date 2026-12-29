@@ -557,6 +557,56 @@ def leakedphasechannel(phi: float) -> Sequence[Gate]:
     return KrausList([Gate(unitary)], name="leakedphase", is_unitary=True)
 
 
+def pairleakagechannel(p20: float, p02: float = 0.0) -> Sequence[Gate]:
+    r"""
+    Return the leakage channel of two qubits in :math:`\vert 11 \rangle`, e.g. after a CZ
+    gate, in a circuit with ``leakage=True``. One qubit leaks and the other one falls to
+    :math:`\vert 0 \rangle`, by an exchange of :math:`\vert 11 \rangle` with
+    :math:`\vert 20 \rangle` and :math:`\vert 02 \rangle`. Thus :math:`\vert 20 \rangle` and
+    :math:`\vert 02 \rangle` also return to :math:`\vert 11 \rangle` with the same
+    probabilities. There is no coherence between the leaked and the qubit levels after it.
+
+    :Example:
+
+    >>> c = tc.DMCircuit(2, leakage=True)
+    >>> c.x(0)
+    >>> c.x(1)
+    >>> c.cz(0, 1)
+    >>> c.pairleakage(0, 1, p20=0.02, p02=0.01)
+
+    :param p20: the probability from :math:`\vert 11 \rangle` to :math:`\vert 20 \rangle`,
+        i.e. that the first qubit leaks
+    :type p20: float
+    :param p02: the probability from :math:`\vert 11 \rangle` to :math:`\vert 02 \rangle`,
+        i.e. that the second qubit leaks, defaults to 0.0
+    :type p02: float, optional
+    :return: Kraus operators of shape [3, 3, 3, 3]
+    :rtype: Sequence[Gate]
+    """
+    levels = [backend.convert_to_tensor(v) for v in np.eye(9, dtype=cons.npdtype)]
+    both, leaked = levels[4], _sqrt(p20) * levels[6] + _sqrt(p02) * levels[2]
+    stay = _sqrt(1 - p20 - p02)
+    unitary = (
+        backend.convert_to_tensor(np.eye(9, dtype=cons.npdtype))
+        - (1 - stay) * backend.outer_product(both, both)
+        - 1j * backend.outer_product(leaked, both)
+        - 1j * backend.outer_product(both, leaked)
+        - backend.outer_product(leaked, leaked) / (1 + stay)
+    )
+    # each qubit is either leaked or not afterwards
+    projectors = [np.diag([1, 1, 0]), np.diag([0, 0, 1])]
+    kraus = [
+        backend.convert_to_tensor(np.kron(a, b).astype(cons.npdtype)) @ unitary
+        for a in projectors
+        for b in projectors
+    ]
+    return KrausList(
+        [Gate(backend.reshape(k, [3] * 4)) for k in kraus],
+        name="pairleakage",
+        is_unitary=False,
+    )
+
+
 def recorded_kraus(
     kraus: Tensor, kind: Optional[str] = None, is_unitary: bool = False
 ) -> Sequence[Gate]:

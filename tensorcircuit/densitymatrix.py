@@ -65,8 +65,9 @@ class DMCircuit(BaseCircuit):
         :type dim: Optional[int]
         :param leakage: If True, each qubit has an additional leaked level
             :math:`\vert 2 \rangle`. The gates and channels are still those of qubits and act
-            trivially on leaked qubits, see also :py:func:`tensorcircuit.channels.leakagechannel`
-            and :py:func:`tensorcircuit.channels.leakedphasechannel`. ``multicontrol``,
+            trivially on leaked qubits, see also :py:func:`tensorcircuit.channels.leakagechannel`,
+            :py:func:`tensorcircuit.channels.pairleakagechannel` and
+            :py:func:`tensorcircuit.channels.leakedphasechannel`. ``multicontrol``,
             ``mpo``, ``rzm`` and ``cmz`` are contracted into a single tensor. A qubit
             observable is zero on leaked qubits, so that expectations only count the qubit
             levels. Input states have dimension 3 for each qubit. Defaults to False.

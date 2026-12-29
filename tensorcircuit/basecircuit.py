@@ -672,17 +672,21 @@ class BaseCircuit(AbstractCircuit):
             raise NotImplementedError("Measurement records are only for qubits.")
 
     @staticmethod
-    def _measure_flip(d: Dict[str, Any]) -> Any:
-        return d.get("parameters", {}).get("p", d.get("p", 0.0))
+    def _measure_flips(d: Dict[str, Any]) -> Tuple[Any, Any]:
+        """probabilities to flip the outcomes 0 and 1"""
+        p = d.get("parameters", {}).get("p", d.get("p", 0.0))
+        if isinstance(p, (list, tuple)) or len(getattr(p, "shape", ())) > 0:
+            return p[0], p[1]
+        return p, p
 
     def _is_noisy_readout(self, d: Dict[str, Any]) -> bool:
         leaked = self._leakage and "leaked" in d.get("parameters", {})
-        return leaked or not _is_number(self._measure_flip(d), 0)
+        return leaked or not all(_is_number(p, 0) for p in self._measure_flips(d))
 
     def _readout_matrix(self, d: Dict[str, Any]) -> Tensor:
         """probability of each record for each level, with shape [levels, 2]"""
-        p = self._measure_flip(d)
-        ones = [p, 1 - p, d.get("parameters", {}).get("leaked", 1.0)][: self._d]
+        p0, p1 = self._measure_flips(d)
+        ones = [p0, 1 - p1, d.get("parameters", {}).get("leaked", 1.0)][: self._d]
         one = backend.stack(
             [backend.cast(backend.convert_to_tensor(x), rdtypestr) for x in ones]
         )
@@ -909,11 +913,11 @@ class BaseCircuit(AbstractCircuit):
                 cut(q, m)
                 bit = backend.cast(m > 0, "int32")
             if self._is_noisy_readout(d):
-                p = self._measure_flip(d)
-                if self._leakage:
+                p, p1 = self._measure_flips(d)
+                if self._leakage or p is not p1:
                     readout = self._readout_matrix(d)
                     level = backend.cast(backend.onehot(m, self._d), rdtypestr)
-                    flips = [readout[0, 1], readout[1, 0], readout[2, 0]]
+                    flips = [readout[i, 0 if i else 1] for i in range(self._d)]
                     p = backend.sum(level * backend.stack(flips))
                 flip = backend.cast(next_status() < p, "int32")  # type: ignore
                 bit = bit + flip - 2 * bit * flip
@@ -1217,7 +1221,8 @@ class BaseCircuit(AbstractCircuit):
                 p3 = [params.get(k, 0.0) for k in ("px", "py", "pz")]
                 kraus = channels.depolarizingchannel(*p3)
             if kraus is not None:
-                if getattr(kraus, "name", None) not in ["leakage", "leakedphase"]:
+                leaking = ["leakage", "leakedphase", "pairleakage"]
+                if getattr(kraus, "name", None) not in leaking:
                     if not all(
                         isinstance(k, tn.Node) and self._is_qubit_gate(k) for k in kraus
                     ):

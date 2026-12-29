@@ -172,6 +172,28 @@ def test_measurement_flip_only_affects_record(backend, cls):
         )
 
 
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
+@pytest.mark.parametrize("cls", [tc.Circuit, tc.DMCircuit])
+@pytest.mark.parametrize("leakage", [False, True])
+def test_measurement_flip_of_each_outcome(backend, cls, leakage):
+    c = cls(1, leakage=leakage)
+    c.measure_instruction(0, p=[0.1, 0.4])
+    c.x(0)
+    c.mr_instruction(0, p=tc.array_to_tensor([0.1, 0.4], dtype="float32"))
+    c.detector_instruction([0])
+    c.detector_instruction([1])
+    for circuit in (c, cls.from_json(c.to_json())):
+        p = tc.backend.numpy(circuit.detector_probabilities())
+        np.testing.assert_allclose(p, np.outer([0.9, 0.1], [0.4, 0.6]), atol=1e-5)
+    if cls is tc.Circuit:
+        status = np.full([2, 5], 0.5, dtype=np.float32)
+        status[:, 1] = status[:, 3] = [0.2, 0.05]
+        samples = c.sample_measurements(shots=2, status=status)
+        np.testing.assert_array_equal(
+            tc.backend.numpy(samples), [[False, False], [True, False]]
+        )
+
+
 def test_stim_measurement_flip(npb):
     stim = pytest.importorskip("stim")
     c = tc.translation.stim2tc(stim.Circuit("M(0.2) 0\nDETECTOR rec[-1]"))
@@ -634,6 +656,47 @@ def test_leakage_trajectory(backend):
     samples = tc.backend.numpy(samples).astype(int)
     freq = np.bincount(samples @ [4, 2, 1], minlength=8) / 8000
     np.testing.assert_allclose(freq, _leakage_reference().reshape([-1]), atol=0.025)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_pair_leakage(backend, highp):
+    def circuit(cls, extra=False):
+        c = cls(2, leakage=True)
+        c.x(0)
+        c.x(1)
+        c.pairleakage(0, 1, p20=0.1, p02=0.2)
+        if extra:  # turns off the compressed network
+            c.any(0, unitary=np.eye(3))
+        c.x(0)  # |20> -> |20>, |02> -> |12>, |11> -> |01>
+        for i in range(2):
+            c.measure_instruction(i)
+            c.detector_instruction([i])
+        return c
+
+    c = circuit(tc.DMCircuit)
+    expected = np.zeros([3, 3])
+    expected[2, 0], expected[1, 2], expected[0, 1] = 0.1, 0.2, 0.7
+    probability = np.reshape(tc.backend.numpy(c.probability()), [3, 3])
+    np.testing.assert_allclose(probability, expected, atol=1e-8)
+    # tensorflow does not support the large repeated tensors of the full network
+    for extra in (False,) if tc.backend.name == "tensorflow" else (False, True):
+        c = circuit(tc.DMCircuit, extra)
+        merged_qir = c.to_qir(enable_instruction=True)
+        assert (c._build_leakage_tn(merged_qir) is None) == extra
+        np.testing.assert_allclose(
+            c.detector_probabilities(), [[0, 0.7], [0.1, 0.2]], atol=1e-8
+        )
+    # |20> returns to |11> with the same probability
+    c = tc.DMCircuit(2, inputs=np.eye(9)[6], leakage=True)
+    c.pairleakage(0, 1, p20=0.1)
+    np.testing.assert_allclose(
+        tc.backend.numpy(c.probability())[[4, 6]], [0.1, 0.9], atol=1e-8
+    )
+    if tc.backend.name in ["tensorflow", "jax"]:
+        samples = circuit(tc.Circuit).sample_detector(shots=4000, seed=1)
+        samples = tc.backend.numpy(samples).astype(int)
+        freq = np.bincount(samples @ [2, 1], minlength=4) / 4000
+        np.testing.assert_allclose(freq, [0, 0.7, 0.1, 0.2], atol=0.03)
 
 
 def test_leakage_parameters_ad(jaxb, highp):

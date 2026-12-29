@@ -544,9 +544,11 @@ With ``leakage=True``, each qubit of ``tc.Circuit`` and ``tc.DMCircuit`` has an 
     c.leakage(0, p=0.1, ps=0.2)  # |1> leaks with p, and the leaked level returns to |1> with ps
     c.h(1)
     c.cz(0, 1)
+    c.pairleakage(0, 1, p20=0.02, p02=0.01)  # |11> goes to |20> or |02>, e.g. by the CZ
     c.leakedphase(0, 1, phi=1.0)  # phase of |1> when the other qubit is leaked
     c.h(1)
-    c.measure_instruction(1, p=0.01, leaked=0.9)  # a leaked qubit is recorded as 1 with 0.9
+    # flips 0 with 0.01 and 1 with 0.05, and a leaked qubit is recorded as 1 with 0.9
+    c.measure_instruction(1, p=[0.01, 0.05], leaked=0.9)
     c.reset_instruction(1)  # also clears the leakage, unless ``leaked`` is given
     c.detector_instruction([0])
     c.detector_probabilities()

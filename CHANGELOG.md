@@ -16,9 +16,9 @@
 
 - `torch_interface` now supports `torch.func` transforms (`grad`, `vmap`, `jacrev`, `jacfwd`, `hessian`, ...), higher-order derivatives and pytree arguments. It requires PyTorch 2.0 or above, and 2.4 or above for forward mode.
 
-- Add `leakage=True` to `Circuit` and `DMCircuit` for qubits with an extra leaked level, with the channels `leakage` and `leakedphase` and the option `leaked` of `measure_instruction` and `reset_instruction`.
+- Add `leakage=True` to `Circuit` and `DMCircuit` for qubits with an extra leaked level, with the channels `leakage`, `pairleakage` and `leakedphase` and the option `leaked` of `measure_instruction` and `reset_instruction`.
 
-- Readout error `p` of `measure_instruction` can be a traced tensor, and is differentiable in `detector_probabilities` and `outcome_probability`.
+- Readout error `p` of `measure_instruction` can be two numbers for the outcomes 0 and 1 and a traced tensor, and is differentiable in `detector_probabilities` and `outcome_probability`.
 
 - `NoiseConf.add_noise` accepts `"measure"` and `"reset"` to add noise after these instructions.
 
