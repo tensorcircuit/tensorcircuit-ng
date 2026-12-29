@@ -14,11 +14,11 @@ from .. import gates
 from ..utils import is_sequence
 
 
-def _check_circuit(circuit: AbstractCircuit) -> None:
+def _check_noiseless(circuit: AbstractCircuit) -> None:
     if circuit._leakage or any(d.get("is_channel", False) for d in circuit.to_qir()):
         raise ValueError(
-            "Circuits with noise channels or `leakage=True` are only for simulation "
-            "and cannot be compiled, add the noise after the compilation instead."
+            "Noise channels and `leakage=True` are only for simulation and cannot be "
+            "compiled or mitigated, add the noise to the resulting circuits instead."
         )
 
 
@@ -315,7 +315,7 @@ def simple_compile(
     """
     if compiled_options is None:
         compiled_options = {}
-    _check_circuit(circuit)
+    _check_noiseless(circuit)
     len0 = len(circuit.to_qir())
     for d in circuit._extra_qir:
         if d["pos"] < len0:

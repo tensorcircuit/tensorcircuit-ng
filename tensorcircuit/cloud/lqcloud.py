@@ -197,7 +197,7 @@ def _check_circuit(circuit: Any) -> None:
             "and cannot be submitted to the LQCloud hardware"
         )
     params = getattr(circuit, "circuit_param", {})
-    if params.get("dim") not in [None, 2]:
+    if circuit._d != 2:  # also with ``leakage=True``
         raise ValueError("LQCloud provider only supports qubit circuits")
     inputs = [
         k

@@ -467,6 +467,26 @@ def test_mitigators_expand(npb, highp):
     assert np.shape(tc.backend.tree_map(lambda _: 0, nested)) == (3, 4)
 
 
+@pytest.mark.parametrize("leakage", [False, True])
+def test_qem_rejects_simulated_noise(npb, leakage):
+    c = tc.Circuit(2, leakage=leakage)
+    c.x(0)
+    c.cx(0, 1)
+    if not leakage:
+        c.amplitudedamping(0, gamma=1.0, p=1.0)
+    methods = [
+        lambda: apply_zne(c, None, None),
+        lambda: apply_dd(c, None, ["X", "X"]),
+        lambda: apply_rc(c, None),
+        lambda: qem.mitigators.Twirl(2).expand(c),
+        lambda: qem.mitigators.CDR(2).expand(c),
+        lambda: qem.mitigators.Fold([1, 3]).expand(c),
+    ]
+    for method in methods:
+        with pytest.raises(ValueError, match="only for simulation"):
+            method()
+
+
 def test_mitigators_combine():
     M = qem.mitigators
     rng = np.random.default_rng(0)

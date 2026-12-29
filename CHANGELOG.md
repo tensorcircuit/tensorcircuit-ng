@@ -30,7 +30,7 @@
 
 - `copy`, `append`, `prepend` and JSON of `Circuit` now keep noise channels, which were dropped, and draw them again. The QIR of `Circuit` has only the channel, as that of `DMCircuit`, without the drawn gate.
 
-- `simple_compile` and `qiskit_compile` now raise an error for noise channels and `leakage=True`, which are only for simulation. Noise channels were silently dropped.
+- `simple_compile`, `qiskit_compile` and the error mitigation methods now raise an error for noise channels and `leakage=True`, which are only for simulation. Noise channels were silently dropped.
 
 ### Fixed
 

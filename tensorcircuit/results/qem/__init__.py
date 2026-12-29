@@ -1,6 +1,9 @@
 """
 Quantum error mitigation methods
 
+The circuits to mitigate are those for hardware: noise channels and ``leakage=True``
+are only for simulation and raise an error, add the noise in the executor instead.
+
 .. warning::
 
     This module is experimental: its API may change and the whole module may be

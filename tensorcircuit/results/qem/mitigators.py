@@ -18,6 +18,7 @@ import logging
 import numpy as np
 
 from ...cons import backend
+from ...compiler.simple_compiler import _check_noiseless
 from .qem_methods import rc_circuit
 
 logger = logging.getLogger(__name__)
@@ -159,6 +160,7 @@ class CDR:
         self.shape: Tuple[int, ...] = (k + 1,)
 
     def expand(self, circuit: Any) -> List[Any]:
+        _check_noiseless(circuit)
         # one generator for each training circuit, so that the ``rz`` gates in
         # common, e.g. of the circuits in different measurement bases, are
         # perturbed the same
@@ -228,6 +230,7 @@ class Fold:
         self.shape: Tuple[int, ...] = (len(self.scales),)
 
     def expand(self, circuit: Any) -> List[Any]:
+        _check_noiseless(circuit)
         qir = circuit.to_qir(enable_instruction=True)
         cs = []
         for s in self.scales:

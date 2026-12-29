@@ -493,6 +493,7 @@ def _channel():
         (_readout_flip, "Readout flip"),
         (_detector, "detector"),
         (_channel, "Noise channels"),
+        (lambda: tc.Circuit(1, leakage=True), "only supports qubit"),
         (lambda: "OPENQASM 2.0;", "TensorCircuit circuits"),
     ],
 )
