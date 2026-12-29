@@ -30,6 +30,8 @@
 
 - `tc.quantum.heisenberg_hamiltonian` now scales bond couplings by the graph edge `weight`, as `heisenberg_measurements` does.
 
+- `tc.templates.measurements.heisenberg_measurements` now treats edges without a `weight` as weight 1, as `heisenberg_hamiltonian` does; it raised `KeyError`.
+
 - `tc.experimental.parameter_shift_grad` and `parameter_shift_grad_v2` now work when `argnums` does not start at 0 or is not in increasing order, such as `argnums=1`; they raised `IndexError` or differentiated the wrong argument.
 
 - Fixed Qiskit import for `CCZ`, open-control `CU`, and composite gates like `custom`.

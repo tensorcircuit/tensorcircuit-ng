@@ -453,6 +453,16 @@ def test_heisenberg_measurements_noncontiguous_graph():
     np.testing.assert_allclose(tc.backend.numpy(energy), -3.0, atol=1e-5)
 
 
+def test_heisenberg_measurements_unweighted_graph():
+    import networkx as nx
+
+    c = tc.Circuit(3)
+    c.x(1)
+
+    energy = tc.templates.measurements.heisenberg_measurements(c, nx.path_graph(3))
+    np.testing.assert_allclose(tc.backend.numpy(energy), -2.0, atol=1e-5)
+
+
 def test_state_wrapper():
     Bell_pair_block_state = tc.templates.blocks.state_centric(
         tc.templates.blocks.Bell_pair_block
