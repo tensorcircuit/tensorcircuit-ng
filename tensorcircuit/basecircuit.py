@@ -29,11 +29,11 @@ from .quantum import (
     _decode_basis_label,
     onehot_d_tensor,
 )
-from .abstractcircuit import AbstractCircuit, _is_number
+from .abstractcircuit import AbstractCircuit
 from .cons import npdtype, backend, dtypestr, contractor, rdtypestr
 from .simplify import _split_two_qubit_gate
 from . import channels
-from .utils import arg_alias
+from .utils import arg_alias, is_number
 
 logger = logging.getLogger(__name__)
 
@@ -688,7 +688,8 @@ class BaseCircuit(AbstractCircuit):
 
     def _is_noisy_readout(self, d: Dict[str, Any]) -> bool:
         leaked = self._leakage and "leaked" in d.get("parameters", {})
-        return leaked or not all(_is_number(p, 0) for p in self._measure_flips(d))
+        flips = self._measure_flips(d)
+        return leaked or not all(is_number(p) and p == 0 for p in flips)
 
     def _readout_matrix(self, d: Dict[str, Any]) -> Tensor:
         """probability of each record for each level, with shape [levels, 2]"""

@@ -27,7 +27,7 @@ from .cons import backend, dtypestr
 from .quantum import QuOperator
 from .channels import embed_diagonal, embed_kraus
 from .interfaces.tensortrans import tensor_to_numpy
-from .utils import is_sequence
+from .utils import is_number, is_sequence
 from .vis import qir2tex
 
 logger = logging.getLogger(__name__)
@@ -80,11 +80,6 @@ diaggates = ["diagonal", "rzm", "cmz"]
 defined_gates = (
     sgates + vgates + mpogates + diaggates + [alias[1] for alias in gate_aliases]
 )
-
-
-def _is_number(x: Any, value: float) -> bool:
-    # never compare tensors, which may be traced
-    return isinstance(x, (int, float)) and x == value
 
 
 class AbstractCircuit:
@@ -1030,9 +1025,10 @@ class AbstractCircuit:
                 "record_index": self._measure_counter,
             }
             parameters = {}
-            if not _is_number(p, 0):
+            # never compare tensors, which may be traced
+            if not (is_number(p) and p == 0):
                 parameters["p"] = p
-            if not _is_number(leaked, 1):
+            if not (is_number(leaked) and leaked == 1):
                 parameters["leaked"] = leaked
             if parameters:
                 d["parameters"] = parameters
@@ -1089,7 +1085,7 @@ class AbstractCircuit:
                 "instruction": True,
                 "pos": l,
             }
-            if not _is_number(leaked, 0):
+            if not (is_number(leaked) and leaked == 0):
                 d["parameters"] = {"leaked": leaked}
             self._extra_qir.append(d)
 
