@@ -100,6 +100,25 @@ def _outer_product_tf(self: Any, tensor1: Tensor, tensor2: Tensor) -> Tensor:
     return tf.tensordot(tensor1, tensor2, 0)
 
 
+def _einsum_tf(
+    self: Any, expression: str, *tensors: Tensor, optimize: bool = True
+) -> Tensor:
+    if len(tensors) == 2:
+        tensors = _promote_tf(*tensors)
+    elif len(tensors[0].shape) > 6 and re.fullmatch(r"\w+->\w*", expression):
+        # tf.einsum only supports repeated indices up to rank 6
+        (tensor,), (inputs, output) = tensors, expression.split("->")
+        for s in dict.fromkeys(inputs):
+            while inputs.count(s) > 1:
+                i = inputs.index(s)
+                j = inputs.index(s, i + 1)
+                rest = [k for k in range(len(inputs)) if k not in (i, j)]
+                tensor = tf.linalg.diag_part(tf.transpose(tensor, rest + [i, j]))
+                inputs = "".join(inputs[k] for k in rest) + s
+        expression, tensors = inputs + "->" + output, (tensor,)
+    return tf.einsum(expression, *tensors)
+
+
 def _matmul_tf(self: Any, tensor1: Tensor, tensor2: Tensor) -> Tensor:
     if (len(tensor1.shape) <= 1) or (len(tensor2.shape) <= 1):
         raise ValueError("inputs to `matmul` have to be a tensors of order > 1,")
@@ -372,6 +391,9 @@ tensornetwork.backends.tensorflow.tensorflow_backend.TensorFlowBackend.tensordot
 )
 tensornetwork.backends.tensorflow.tensorflow_backend.TensorFlowBackend.outer_product = (
     _outer_product_tf
+)
+tensornetwork.backends.tensorflow.tensorflow_backend.TensorFlowBackend.einsum = (
+    _einsum_tf
 )
 tensornetwork.backends.tensorflow.tensorflow_backend.TensorFlowBackend.matmul = (
     _matmul_tf

@@ -36,6 +36,10 @@
 
 - `circuit_with_noise` now keeps measurements, resets, detectors and existing noise channels of the circuit, and works with `diagonal`, `rzm` and `cmz`. `NoiseConf.channel_count` and `status` include the existing channels.
 
+- Detector probabilities with TensorFlow no longer fail when a two-qubit channel is followed by another gate and a measurement.
+
+- Detector probabilities of `DMCircuit` that need the recorded operations raise an error after `apply_superoperator`, which was silently dropped.
+
 - `general_kraus` and `cond_measurement` of `DMCircuit` are now recorded, so that `copy`, `append` and detector probabilities no longer drop them.
 
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.

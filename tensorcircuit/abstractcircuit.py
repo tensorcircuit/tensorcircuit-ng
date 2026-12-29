@@ -91,6 +91,7 @@ class AbstractCircuit:
     _nqubits: int
     _d: int = 2
     _leakage: bool = False
+    _recorded: bool = True  # whether the qir has all operations
     _qir: List[Dict[str, Any]]
     _extra_qir: List[Dict[str, Any]]
     inputs: Tensor

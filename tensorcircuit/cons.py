@@ -821,7 +821,10 @@ def _algebraic_base_contraction(
         # Use autoray to keep AD and JIT support across backends
         # Note: cotengra's make_contractor handles the orchestration
         if not kws.get("strip_exponent", False):
-            contractor = ctg.core.make_contractor(tree, implementation="autoray")
+            implementation: Any = "autoray"
+            if be.name == "tensorflow":
+                implementation = (be.einsum, be.tensordot)
+            contractor = ctg.core.make_contractor(tree, implementation=implementation)
             final_raw_tensor = contractor(*raw_tensors)
         else:
             final_raw_tensor, exponent = tree.contract(raw_tensors, strip_exponent=True)

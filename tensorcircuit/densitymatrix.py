@@ -249,8 +249,10 @@ class DMCircuit(BaseCircuit):
         :param name: name of the channel, defaults to None
         :type name: Optional[str], optional
         """
+        index = index or (kws["index"],)
         if not isinstance(index[0], int):
             if len({tuple(i) for i in index[0]}) > 1:
+                self._recorded = False
                 return DMCircuit._apply_kraus(self, kraus, index[0])
             index = index[0][0]
         kind = getattr(kraus, "name", None)
@@ -466,7 +468,7 @@ class DMCircuit2(DMCircuit):
             )
             for k in kraus
         ]
-        self.apply_superoperator(kraus_to_super_gate(kraus), *index)
+        self._attach_superoperator(kraus_to_super_gate(kraus), *index)
 
     def apply_superoperator(self, superop: Tensor, *index: int) -> None:
         r"""
@@ -480,7 +482,8 @@ class DMCircuit2(DMCircuit):
             attached to the tensor network only and is **not** recorded in the
             circuit IR. Methods that rebuild or export the circuit from the IR,
             such as ``to_qir``, ``inverse``, ``to_circuit``, ``to_qiskit`` and
-            ``draw``, silently drop it without an error. Neither the shape nor the
+            ``draw``, silently drop it without an error, while detector
+            probabilities that need the IR raise an error. Neither the shape nor the
             physicality (complete positivity, trace preservation) of ``superop``
             is checked.
 
@@ -500,6 +503,10 @@ class DMCircuit2(DMCircuit):
         :param index: The qubits the channel acts on, in the order of the legs of ``superop``
         :type index: int
         """
+        self._recorded = False
+        self._attach_superoperator(superop, *index)
+
+    def _attach_superoperator(self, superop: Tensor, *index: int) -> None:
         superop = backend.cast(backend.convert_to_tensor(superop), dtypestr)
         index = tuple(i if i >= 0 else self._nqubits + i for i in index)
         nlegs = 4 * len(index)

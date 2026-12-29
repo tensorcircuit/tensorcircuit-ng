@@ -202,7 +202,10 @@ def apply_qir_with_noise(
             c._apply_qir(c, [d])
 
         for kraus in noise_conf._matched(d):
-            tensors = [gates.array_to_tensor(k.tensor) for k in kraus]
+            tensors = [
+                gates.array_to_tensor(k.tensor if isinstance(k, tn.Node) else k)
+                for k in kraus
+            ]
             add_channel(
                 {
                     "channel_f": recorded_kraus,

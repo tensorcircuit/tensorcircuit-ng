@@ -564,7 +564,8 @@ def pairleakagechannel(p20: float, p02: float = 0.0) -> Sequence[Gate]:
     :math:`\vert 0 \rangle`, by an exchange of :math:`\vert 11 \rangle` with
     :math:`\vert 20 \rangle` and :math:`\vert 02 \rangle`. Thus :math:`\vert 20 \rangle` and
     :math:`\vert 02 \rangle` also return to :math:`\vert 11 \rangle` with the same
-    probabilities. There is no coherence between the leaked and the qubit levels after it.
+    probabilities, and into each other with a smaller one if both are nonzero. There is no
+    coherence between the leaked and the qubit levels after it.
 
     :Example:
 

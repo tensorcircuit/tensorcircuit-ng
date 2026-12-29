@@ -1108,6 +1108,12 @@ class BaseCircuit(AbstractCircuit):
             record_qubits = self._record_qubits_terminal_measure_only(merged_qir)
             return self._build_detector_tn_wht(record_qubits, resolved_detectors)
 
+        if not self._recorded:
+            raise ValueError(
+                "The circuit has operations that are not recorded, such as "
+                "`apply_superoperator`, use `general_kraus` with detectors instead."
+            )
+
         if self._leakage:
             leakage_tn = self._build_leakage_tn(merged_qir)
             if leakage_tn is not None:

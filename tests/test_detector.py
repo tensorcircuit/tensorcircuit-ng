@@ -215,6 +215,32 @@ def test_detector_tn_keeps_inputs(backend, cls, noise):
     np.testing.assert_allclose(p, [0.2, 0.8], atol=1e-5)
 
 
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_detector_channel_between_gates(backend):
+    # the superoperator of the channel meets the measurement copy after another gate
+    c = tc.DMCircuit(2)
+    c.isotropicdepolarizing(0, 1, p=0.15, num_qubits=2)
+    c.x(0)
+    for i in range(2):
+        c.measure_instruction(i)
+        c.detector_instruction([i])
+    c.x(0)
+    p = tc.backend.numpy(c.detector_probabilities())
+    np.testing.assert_allclose(p, [[0.04, 0.04], [0.88, 0.04]], atol=1e-5)
+
+
+@pytest.mark.parametrize("leakage", [False, True])
+def test_detector_needs_recorded_operations(npb, leakage):
+    c = tc.DMCircuit(1, leakage=leakage)
+    d = 3 if leakage else 2
+    c.apply_superoperator(np.eye(d * d), 0)
+    c.measure_instruction(0)
+    c.detector_instruction([0])
+    c.x(0)
+    with pytest.raises(ValueError, match="not recorded"):
+        c.detector_probabilities()
+
+
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
 def test_detector_invalid_lookback_raises(backend):
     c = tc.Circuit(1)
@@ -678,19 +704,21 @@ def test_pair_leakage(backend, highp):
     expected[2, 0], expected[1, 2], expected[0, 1] = 0.1, 0.2, 0.7
     probability = np.reshape(tc.backend.numpy(c.probability()), [3, 3])
     np.testing.assert_allclose(probability, expected, atol=1e-8)
-    # tensorflow does not support the large repeated tensors of the full network
-    for extra in (False,) if tc.backend.name == "tensorflow" else (False, True):
+    for extra in (False, True):
         c = circuit(tc.DMCircuit, extra)
         merged_qir = c.to_qir(enable_instruction=True)
         assert (c._build_leakage_tn(merged_qir) is None) == extra
         np.testing.assert_allclose(
             c.detector_probabilities(), [[0, 0.7], [0.1, 0.2]], atol=1e-8
         )
-    # |20> returns to |11> with the same probability
+    # |20> returns to |11> with the same probability, and also goes to |02>
     c = tc.DMCircuit(2, inputs=np.eye(9)[6], leakage=True)
-    c.pairleakage(0, 1, p20=0.1)
+    c.pairleakage(0, 1, p20=0.1, p02=0.2)
+    exchanged = 0.1 * 0.2 / (1 + np.sqrt(0.7)) ** 2
     np.testing.assert_allclose(
-        tc.backend.numpy(c.probability())[[4, 6]], [0.1, 0.9], atol=1e-8
+        tc.backend.numpy(c.probability())[[4, 6, 2]],
+        [0.1, 0.9 - exchanged, exchanged],
+        atol=1e-8,
     )
     if tc.backend.name in ["tensorflow", "jax"]:
         samples = circuit(tc.Circuit).sample_detector(shots=4000, seed=1)

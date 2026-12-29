@@ -196,7 +196,8 @@ def test_noise_with_existing_channels(backend, cls):
     noise_conf = NoiseConf()
     noise_conf.add_noise("x", tc.channels.amplitudedampingchannel(0.3, 1.0))
     noise_conf.add_noise("diagonal", tc.channels.leakedphasechannel(0.3))
-    noise_conf.add_noise("reset", tc.channels.depolarizingchannel(0.2, 0.0, 0.0))
+    flip = [np.sqrt(0.8) * np.eye(2), np.sqrt(0.2) * np.array([[0.0, 1.0], [1.0, 0.0]])]
+    noise_conf.add_noise("reset", tc.channels.KrausList(flip, "flip", True))
     assert noise_conf.channel_count(c) == 4
     status = tc.array_to_tensor(np.array([0.5, 0.5, 0.5, 0.5]), dtype="float32")
     noisy = circuit_with_noise(c, noise_conf, status=status)
