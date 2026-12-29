@@ -662,8 +662,7 @@ class BaseCircuit(AbstractCircuit):
         for d in merged_qir:
             name = str(d.get("name", ""))
             if d.get("is_channel", False):
-                if self._is_random_instruction_name(name):
-                    c += 1
+                c += 1
                 continue
             if d.get("instruction", False) and self._is_random_instruction_name(name):
                 c += 1
@@ -809,18 +808,14 @@ class BaseCircuit(AbstractCircuit):
             status_i += 1
             return s
 
-        def on_channel(d: Dict[str, Any], name: str) -> None:
-            # TODO(@refraction-ray): inject status into every channel and count each one
-            # in `_count_detector_random_events`; other channels still draw implicit
-            # randomness, so seed/status do not control them.
-            if name in ["DEPOLARIZING", "PAULI"]:
-                d = {
-                    **d,
-                    "channel_parameters": {
-                        **d.get("channel_parameters", {}),
-                        "status": next_status(),
-                    },
-                }
+        def on_channel(d: Dict[str, Any], _: str) -> None:
+            d = {
+                **d,
+                "channel_parameters": {
+                    **d.get("channel_parameters", {}),
+                    "status": next_status(),
+                },
+            }
             self._apply_qir(c, [d], allow_channel=True)  # type: ignore[arg-type]
 
         def on_gate(d: Dict[str, Any]) -> None:
@@ -1196,7 +1191,7 @@ class BaseCircuit(AbstractCircuit):
             If allow_state is True, shape should be [shots], [shots, 1] or [shots, 2]
             (see ``backend.probability_sample`` for the two-number form);
             if allow_state is False, shape should be [shots, num_random_events] for ``Circuit``,
-            with one number for each measurement, reset and Pauli noise in order
+            with one number for each measurement, reset and noise channel in order
             and one more after each measurement with a flip probability,
             and [shots, num_detectors] for ``DMCircuit``.
         :type status: Optional[Tensor], optional

@@ -24,6 +24,8 @@
 
 ### Fixed
 
+- `sample_detector` and `sample_measurements` of `Circuit` now draw every noise channel independently for each shot and control it by `seed` and `status`. Non-Pauli channels such as `amplitudedamping` shared one draw in a batch or raised an error with JAX; `status` now takes one number for each channel.
+
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
 
 - `xygate`, `yxgate`, `yzgate` and `zygate` in `tensorcircuit.applications.layers` (and their layers) now rotate by exp(-iθP/2) like the other two-qubit Pauli gates; they used the opposite angle.

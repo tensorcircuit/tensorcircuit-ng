@@ -96,6 +96,20 @@ def test_detector_depolarizing_channel_seed_reproducible(backend):
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_detector_kraus_channel_independent_shots(backend):
+    c = tc.Circuit(1)
+    c.x(0)
+    c.amplitudedamping(0, gamma=0.5, p=1.0)
+    c.measure_instruction(0)
+    c.detector_instruction([0])
+    status = np.array([[0.1, 0.5], [0.9, 0.5]], dtype=np.float32)
+    samples = tc.backend.numpy(c.sample_detector(shots=2, status=status))
+    np.testing.assert_array_equal(samples, [[True], [False]])
+    samples = tc.backend.numpy(c.sample_detector(shots=200, seed=3))
+    np.testing.assert_allclose(np.mean(samples), 0.5, atol=0.15)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
 def test_detector_depolarize2_pauli_branches(backend):
     c = tc.Circuit(2)
     c.isotropicdepolarizing(1, 0, p=15 / 16, num_qubits=2)
