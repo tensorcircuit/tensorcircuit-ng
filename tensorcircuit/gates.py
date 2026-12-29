@@ -655,13 +655,14 @@ def u_gate(theta: float = 0.0, phi: float = 0.0, lbd: float = 0.0) -> Gate:
     :return: The U gate as a `Gate`.
     :rtype: Gate
     """
-    theta, phi, lbd = array_to_tensor(theta, phi, lbd)
+    c, s = _cos_sin(theta, 0.5)
+    phi, lbd = array_to_tensor(phi, lbd)
     i00, i01, i10, i11 = array_to_tensor(_i00, _i01, _i10, _i11)
     unitary = (
-        backend.cos(theta / 2) * i00
-        - backend.exp(1.0j * lbd) * backend.sin(theta / 2) * i01
-        + backend.exp(1.0j * phi) * backend.sin(theta / 2) * i10
-        + backend.exp(1.0j * (phi + lbd)) * backend.cos(theta / 2) * i11
+        c * i00
+        - backend.exp(1.0j * lbd) * s * i01
+        + backend.exp(1.0j * phi) * s * i10
+        + backend.exp(1.0j * (phi + lbd)) * c * i11
     )
     return Gate(unitary)
 
@@ -686,14 +687,9 @@ def r_gate(theta: float = 0.0, alpha: float = 0.0, phi: float = 0.0) -> Gate:
     :return: R Gate
     :rtype: Gate
     """
-    theta, phi, alpha = num_to_tensor(theta, phi, alpha)
+    (c, s), (ca, sa), (cp, sp) = _cos_sin(theta), _cos_sin(alpha), _cos_sin(phi)
     i, x, y, z = array_to_tensor(_i_matrix, _x_matrix, _y_matrix, _z_matrix)
-    unitary = (
-        backend.cos(theta) * i
-        - backend.i() * backend.cos(phi) * backend.sin(alpha) * backend.sin(theta) * x
-        - backend.i() * backend.sin(phi) * backend.sin(alpha) * backend.sin(theta) * y
-        - backend.i() * backend.sin(theta) * backend.cos(alpha) * z
-    )
+    unitary = c * i - backend.i() * s * (ca * z + sa * (cp * x + sp * y))
     return Gate(unitary)
 
 
@@ -812,12 +808,8 @@ def iswap_gate(theta: float = 1.0) -> Gate:
     :rtype: Gate
     """
     d1, d2, od = array_to_tensor(_iswap_d1_matrix, _iswap_d2_matrix, _iswap_od_matrix)
-    theta = num_to_tensor(theta)
-    unitary = (
-        d1
-        + backend.cos(theta * np.pi / 2) * d2
-        + 1.0j * backend.sin(theta * np.pi / 2) * od
-    )
+    c, s = _cos_sin(theta, np.pi / 2)
+    unitary = d1 + c * d2 + 1.0j * s * od
     unitary = backend.reshape(unitary, [2, 2, 2, 2])
     return Gate(unitary)
 
@@ -836,7 +828,7 @@ def cr_gate(theta: float = 0.0, alpha: float = 0.0, phi: float = 0.0) -> Gate:
     :return: CR Gate
     :rtype: Gate
     """
-    theta, phi, alpha = num_to_tensor(theta, phi, alpha)
+    (c, s), (ca, sa), (cp, sp) = _cos_sin(theta), _cos_sin(alpha), _cos_sin(phi)
     u = np.array([[1.0, 0.0], [0.0, 0.0]])
     d = np.array([[0.0, 0.0], [0.0, 1.0]])
     j = np.kron(u, _i_matrix)
@@ -846,13 +838,7 @@ def cr_gate(theta: float = 0.0, alpha: float = 0.0, phi: float = 0.0) -> Gate:
     z = np.kron(d, _z_matrix)
 
     j, i, x, y, z = array_to_tensor(j, i, x, y, z)
-    unitary = (
-        j
-        + backend.cos(theta) * i
-        - backend.i() * backend.cos(phi) * backend.sin(alpha) * backend.sin(theta) * x
-        - backend.i() * backend.sin(phi) * backend.sin(alpha) * backend.sin(theta) * y
-        - backend.i() * backend.sin(theta) * backend.cos(alpha) * z
-    )
+    unitary = j + c * i - backend.i() * s * (ca * z + sa * (cp * x + sp * y))
     unitary = backend.reshape(unitary, [2, 2, 2, 2])
     return Gate(unitary)
 
@@ -1106,10 +1092,8 @@ def rzm_gate(theta: float, n: int, dim: int = 2, name: str = "rzm") -> Operator:
     if dim != 2:
         raise ValueError("rzm gate only supports dim=2 at the moment.")
 
-    theta_t = backend.cast(backend.convert_to_tensor(theta), dtype=dtypestr)
     i_tensor = backend.cast(backend.convert_to_tensor(1j), dtypestr)
-    c = backend.cast(backend.cos(theta_t / 2.0), dtypestr)
-    s = backend.cast(backend.sin(theta_t / 2.0), dtypestr)
+    c, s = _cos_sin(theta, 0.5)
 
     m1 = backend.reshape(
         backend.stack([c, -i_tensor * s, c, i_tensor * s]),
