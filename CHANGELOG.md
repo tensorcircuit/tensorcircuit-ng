@@ -36,6 +36,8 @@
 
 - `circuit_with_noise` now keeps measurements, resets, detectors and existing noise channels of the circuit, and works with `diagonal`, `rzm` and `cmz`. `NoiseConf.channel_count` and `status` include the existing channels.
 
+- `general_kraus` and `cond_measurement` of `DMCircuit` are now recorded, so that `copy`, `append` and detector probabilities no longer drop them.
+
 - Handle dense-first `trace_product` calls with JAX BCSR and TensorFlow SparseTensor operands for floating-point and complex products.
 
 - `xygate`, `yxgate`, `yzgate` and `zygate` in `tensorcircuit.applications.layers` (and their layers) now rotate by exp(-iθP/2) like the other two-qubit Pauli gates; they used the opposite angle.

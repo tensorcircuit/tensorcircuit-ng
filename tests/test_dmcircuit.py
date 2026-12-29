@@ -600,6 +600,24 @@ def test_dm_composition_preserves_channels(backend, circuit_cls, operation):
     ]
 
 
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_dm_general_kraus_is_recorded(backend):
+    decay = [np.array([[1.0, 0], [0, 0]]), np.array([[0, 1.0], [0, 0]])]
+    c = tc.DMCircuit(1)
+    c.x(0)
+    c.general_kraus(decay, 0)
+    for i in range(2):
+        c.measure_instruction(0)
+        c.detector_instruction([i])
+        c.x(0)
+    np.testing.assert_allclose(
+        tc.backend.numpy(c.copy().densitymatrix()), np.diag([1, 0]), atol=1e-6
+    )
+    np.testing.assert_allclose(
+        tc.backend.numpy(c.detector_probabilities()).ravel(), [0, 1, 0, 0], atol=1e-6
+    )
+
+
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])
 @pytest.mark.parametrize("circuit_cls", [tc.DMCircuit, tc.DMCircuit_reference])
 def test_dm_append_remaps_channels(backend, circuit_cls):

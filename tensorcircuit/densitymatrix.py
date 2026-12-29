@@ -13,7 +13,7 @@ import tensornetwork as tn
 
 from . import gates
 from . import channels
-from .channels import kraus_to_super_gate
+from .channels import kraus_to_super_gate, recorded_kraus
 from .circuit import Circuit
 from .cons import backend, contractor, dtypestr
 from .basecircuit import BaseCircuit
@@ -235,7 +235,42 @@ class DMCircuit(BaseCircuit):
         return True
 
     def apply_general_kraus(
-        self, kraus: Sequence[Gate], index: Sequence[Tuple[int, ...]], **kws: Any
+        self, kraus: Sequence[Gate], *index: Any, name: Optional[str] = None, **kws: Any
+    ) -> None:
+        """
+        Apply the channel given by Kraus operators and record it as the built-in channels.
+        It is not recorded if the operators act on different qubits.
+
+        :param kraus: Kraus operators
+        :type kraus: Sequence[Gate]
+        :param index: The qubits the channel acts on, or a list of them for each operator
+        :type index: int
+        :param name: name of the channel, defaults to None
+        :type name: Optional[str], optional
+        """
+        if not isinstance(index[0], int):
+            if len({tuple(i) for i in index[0]}) > 1:
+                return DMCircuit._apply_kraus(self, kraus, index[0])
+            index = index[0][0]
+        kind = getattr(kraus, "name", None)
+        tensors = [
+            gates.array_to_tensor(k.tensor if isinstance(k, tn.Node) else k)
+            for k in kraus
+        ]
+        d = int(np.prod(tensors[0].shape) ** (0.5 / len(index)) + 0.5)
+        self.apply_general_kraus_delayed(recorded_kraus)(
+            self,
+            *index,
+            kraus=backend.stack([backend.reshaped(k, d) for k in tensors]),
+            kind=kind,
+            is_unitary=bool(getattr(kraus, "is_unitary", False)),
+            name=name or kind or "general_kraus",
+        )
+
+    general_kraus = apply_general_kraus
+
+    def _apply_kraus(
+        self, kraus: Sequence[Gate], index: Sequence[Tuple[int, ...]]
     ) -> None:
         # note the API difference for index arg between DM and DM2
         assert len(kraus) == len(index) or len(index) == 1
@@ -257,8 +292,6 @@ class DMCircuit(BaseCircuit):
         self._front = dangling
         setattr(self, "state_tensor", None)
 
-    general_kraus = apply_general_kraus
-
     @staticmethod
     def apply_general_kraus_delayed(
         krausf: Callable[..., Sequence[Gate]],
@@ -279,7 +312,7 @@ class DMCircuit(BaseCircuit):
                 localname = getattr(krausf, "__name__", "channel").replace(  # type: ignore
                     "channel", ""
                 )
-            self.apply_general_kraus(kraus, [index])
+            self._apply_kraus(kraus, [index])
             self._qir.append(
                 {
                     "index": index,
@@ -414,8 +447,8 @@ DMCircuit._meta_apply_channels()
 
 
 class DMCircuit2(DMCircuit):
-    def apply_general_kraus(
-        self, kraus: Sequence[Gate], *index: int, **kws: Any
+    def _apply_kraus(  # type: ignore[override]
+        self, kraus: Sequence[Gate], *index: int
     ) -> None:
         # incompatible API for now
         kraus = self._embed_kraus(kraus)
@@ -432,13 +465,7 @@ class DMCircuit2(DMCircuit):
             )
             for k in kraus
         ]
-        if not isinstance(
-            index[0], int
-        ):  # try best to be compatible with DMCircuit interface
-            index = index[0][0]
         self.apply_superoperator(kraus_to_super_gate(kraus), *index)
-
-    general_kraus = apply_general_kraus
 
     def apply_superoperator(self, superop: Tensor, *index: int) -> None:
         r"""
@@ -505,7 +532,7 @@ class DMCircuit2(DMCircuit):
                 localname = getattr(krausf, "__name__", "channel").replace(  # type: ignore
                     "channel", ""
                 )
-            self.apply_general_kraus(kraus, *index)
+            self._apply_kraus(kraus, *index)
             self._qir.append(
                 {
                     "index": index,
