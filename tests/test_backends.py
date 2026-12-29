@@ -75,6 +75,20 @@ def test_vmap_tf(tfb):
     assert r.numpy()[0, 0] == 3.0
 
 
+def test_einsum_tf(tfb):
+    # repeated indices beyond the rank supported by tf.einsum
+    a = np.arange(2**8).reshape([2] * 8)
+    for expression in ("abcbdefg->abcdefg", "aabbcdec->ebda"):
+        np.testing.assert_allclose(
+            tc.backend.einsum(expression, tf.constant(a)), np.einsum(expression, a)
+        )
+    spec = tf.TensorSpec(shape=None, dtype=tf.int64)
+    transpose = tf.function(
+        lambda x: tc.backend.einsum("ij->ji", x), input_signature=[spec]
+    )
+    np.testing.assert_allclose(transpose(tf.constant([[1, 2]], tf.int64)), [[1], [2]])
+
+
 def test_convert_to_tensor_dtype_tf(tfb):
     value = tc.backend.convert_to_tensor(2.1, dtype="complex128")
     np.testing.assert_allclose(value, np.complex128(2.1), atol=0.0, rtol=0.0)

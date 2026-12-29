@@ -38,7 +38,7 @@
 
 - Detector probabilities with TensorFlow no longer fail when a two-qubit channel is followed by another gate and a measurement.
 
-- Detector probabilities of `DMCircuit` that need the recorded operations raise an error after `apply_superoperator`, which was silently dropped.
+- Detector probabilities and samples that are rebuilt from the recorded operations raise an error after `post_select` and `apply_superoperator`, which were silently dropped.
 
 - `general_kraus` and `cond_measurement` of `DMCircuit` are now recorded, so that `copy`, `append` and detector probabilities no longer drop them.
 

@@ -103,9 +103,10 @@ def _outer_product_tf(self: Any, tensor1: Tensor, tensor2: Tensor) -> Tensor:
 def _einsum_tf(
     self: Any, expression: str, *tensors: Tensor, optimize: bool = True
 ) -> Tensor:
+    rank = tf.TensorShape(tensors[0].shape).rank or 0  # may be unknown
     if len(tensors) == 2:
         tensors = _promote_tf(*tensors)
-    elif len(tensors[0].shape) > 6 and re.fullmatch(r"\w+->\w*", expression):
+    elif rank > 6 and re.fullmatch(r"\w+->\w*", expression):
         # tf.einsum only supports repeated indices up to rank 6
         (tensor,), (inputs, output) = tensors, expression.split("->")
         for s in dict.fromkeys(inputs):

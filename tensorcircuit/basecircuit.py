@@ -667,6 +667,13 @@ class BaseCircuit(AbstractCircuit):
         is_unitary = is_unitary or getattr(kraus, "is_unitary", False)
         return channels.embed_kraus(kraus, is_unitary)
 
+    def _check_recorded(self) -> None:
+        if not self._recorded:
+            raise ValueError(
+                "Detectors and measurement records cannot be rebuilt with operations "
+                "that are not recorded, such as `post_select` and `apply_superoperator`."
+            )
+
     def _check_records(self) -> None:
         if self._d != 2 and not self._leakage:
             raise NotImplementedError("Measurement records are only for qubits.")
@@ -861,6 +868,7 @@ class BaseCircuit(AbstractCircuit):
         merged_qir: Sequence[Dict[str, Any]],
         status_row: Optional[Tensor] = None,
     ) -> Tensor:
+        self._check_recorded()
         c = type(self)(**self.circuit_param)
         records: List[Tensor] = []
         status_i = 0
@@ -1108,12 +1116,7 @@ class BaseCircuit(AbstractCircuit):
             record_qubits = self._record_qubits_terminal_measure_only(merged_qir)
             return self._build_detector_tn_wht(record_qubits, resolved_detectors)
 
-        if not self._recorded:
-            raise ValueError(
-                "The circuit has operations that are not recorded, such as "
-                "`apply_superoperator`, use `general_kraus` with detectors instead."
-            )
-
+        self._check_recorded()
         if self._leakage:
             leakage_tn = self._build_leakage_tn(merged_qir)
             if leakage_tn is not None:

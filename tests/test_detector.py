@@ -239,6 +239,18 @@ def test_detector_needs_recorded_operations(npb, leakage):
     c.x(0)
     with pytest.raises(ValueError, match="not recorded"):
         c.detector_probabilities()
+    c = tc.Circuit(1, leakage=leakage)
+    c.h(0)
+    c.post_select(0, keep=1)
+    c.measure_instruction(0)
+    c.detector_instruction([0])
+    with pytest.raises(ValueError, match="not recorded"):
+        c.sample_detector(shots=2)
+    if leakage:
+        with pytest.raises(ValueError, match="not recorded"):
+            c.detector_probabilities()
+    else:  # from the state, without the recorded operations
+        np.testing.assert_allclose(c.detector_probabilities(), [0, 1], atol=1e-6)
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb")])

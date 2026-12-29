@@ -297,8 +297,10 @@ class Circuit(BaseCircuit):
             (``self._qir``). It is therefore silently dropped by ``copy``, ``to_qir``,
             ``inverse``, ``from_qir``, ``gate_count``, ``to_json`` and
             ``to_openqasm``. A copied/inverted circuit will NOT preserve the
-            post-selection.
+            post-selection. Detector and measurement sampling that needs the QIR
+            raises an error.
         """
+        self._recorded = False
         # normalization not guaranteed
         gate = np.array(
             [[0.0] if _idx != keep else [1.0] for _idx in range(self._d)],
