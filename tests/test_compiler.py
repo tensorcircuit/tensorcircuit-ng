@@ -320,6 +320,19 @@ def test_simple_compile_symbol_circuit():
     assert sympy.simplify(c.to_qir()[0]["parameters"]["theta"] - a - b) == 0
 
 
+def test_simple_compile_keeps_channels():
+    # the gates on both sides of a channel cannot be merged
+    c = tc.DMCircuit(2)
+    c.x(0)
+    c.amplitudedamping(0, gamma=0.3, p=1.0)
+    c.x(0)
+    c.rx(1, theta=0.4)
+    c.rx(1, theta=0.5)
+    c1, _ = tc.compiler.simple_compiler.simple_compile(c)
+    assert [d["name"] for d in c1.to_qir()].count("amplitude_damping") == 1
+    np.testing.assert_allclose(c1.probability(), c.probability(), atol=1e-5)
+
+
 def test_merge_same_axis_rotation():
     c = tc.Circuit(1)
     c.ry(0, theta=0.3)

@@ -99,7 +99,7 @@ def prune_ddcircuit(c: Any, qlist: List[int]) -> Any:
     """
     kept = []
     for d in c.to_qir(enable_instruction=True):
-        if d.get("instruction", False):
+        if d.get("instruction", False) or d.get("is_channel", False):
             kept.append(d)
         elif d["index"][0] in qlist:
             if_iden = np.sum(abs(np.array([[1, 0], [0, 1]]) - d["gate"].get_tensor()))
@@ -313,6 +313,8 @@ def rc_circuit(c: Any, rng: Optional[np.random.Generator] = None) -> Any:
     for d in c.to_qir(enable_instruction=True):
         if d.get("instruction", False):
             cnew._add_instruction(d)
+        elif d.get("is_channel", False):
+            cnew._apply_channel(d)
         elif len(d["index"]) == 2:
             matrix = backend.numpy(backend.reshapem(d["gate"].tensor))
             key = (matrix.dtype.str, matrix.tobytes())

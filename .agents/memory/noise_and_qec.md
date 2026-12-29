@@ -24,8 +24,8 @@ Use this file for noise APIs, detector sampling, and stabilizer/QEC workflows.
 
 ## Channels in the QIR of a trajectory
 
-- An entry of a noise channel in `Circuit` has both the channel (`channel_f`, `channel_parameters`) and the gate drawn from it (`gatef`, `parameters`). `copy` and JSON replay the drawn gate; detector sampling and `circuit_with_noise` draw the channel again.
-- The probabilities of a general channel depend on the state, so a drawn gate must not be replayed after the preceding circuit has changed: remove it with `_undrawn` to draw again.
+- An entry of a noise channel in `Circuit` has the same fields as in `DMCircuit`, i.e. only the definition of the channel. The gate drawn from it is only in the tensor network, since its probabilities depend on the state: `copy`, `append`, JSON, detector sampling and `circuit_with_noise` draw the channel again by `_apply_channel`.
+- `general_kraus`, `unitary_kraus` and `cond_measurement` called directly on `Circuit` return the outcome, which later gates may depend on, and are recorded as the drawn gate. Replaying it after a channel that is drawn differently can give an unnormalized or zero state.
 
 ## Leakage
 

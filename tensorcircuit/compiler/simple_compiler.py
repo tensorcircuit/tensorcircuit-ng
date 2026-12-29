@@ -18,10 +18,8 @@ def replace_r(circuit: AbstractCircuit, **kws: Any) -> AbstractCircuit:
     qir = circuit.to_qir()
     c: Any = type(circuit)(**circuit.circuit_param)
     for d in qir:
-        if "parameters" not in d:
-            c.apply_general_gate_delayed(d["gatef"], d["name"], mpo=d["mpo"])(
-                c, *d["index"], split=d["split"]
-            )
+        if d.get("is_channel", False) or "parameters" not in d:
+            c._apply_qir(c, [d], allow_channel=True)
         else:
             if d["gatef"].n == "rx":
                 c.h(*d["index"])
@@ -74,10 +72,8 @@ def replace_u(circuit: AbstractCircuit, **kws: Any) -> AbstractCircuit:
     qir = circuit.to_qir()
     c: Any = type(circuit)(**circuit.circuit_param)
     for d in qir:
-        if "parameters" not in d:
-            c.apply_general_gate_delayed(d["gatef"], d["name"], mpo=d["mpo"])(
-                c, *d["index"], split=d["split"]
-            )
+        if d.get("is_channel", False) or "parameters" not in d:
+            c._apply_qir(c, [d], allow_channel=True)
         else:
             if d["gatef"].n == "u":
                 c.rz(*d["index"], theta=d["parameters"].get("lbd", 0) - np.pi / 2)
@@ -118,7 +114,7 @@ def _symbolic(qir_item: Dict[str, Any]) -> bool:
 
 
 def _is_identity(qir_item: Dict[str, Any], rtol: float, atol: float) -> bool:
-    if _symbolic(qir_item):
+    if qir_item.get("is_channel", False) or _symbolic(qir_item):
         return False
     m = _get_matrix(qir_item)
     # upto a phase
@@ -143,14 +139,7 @@ def prune(
         c: Any = type(circuit)(**circuit.circuit_param)  # type: ignore
         for d in qir:
             if not _is_identity(d, rtol, atol):
-                if "parameters" not in d:
-                    c.apply_general_gate_delayed(d["gatef"], d["name"], mpo=d["mpo"])(
-                        c, *d["index"], split=d["split"]
-                    )
-                else:
-                    c.apply_general_variable_gate_delayed(
-                        d["gatef"], d["name"], mpo=d["mpo"]
-                    )(c, *d["index"], **d["parameters"], split=d["split"])
+                c._apply_qir(c, [d], allow_channel=True)
         return c
 
     elif output in ["qir"]:
@@ -215,7 +204,7 @@ def _merge(
     while i < len(qir) - 1:
         j = _find_next(qir, i)
 
-        if j is not None:
+        if j is not None and not any(qir[k].get("is_channel") for k in (i, j)):
             if (qir[i]["gatef"].n, qir[j]["gatef"].n) in rules:
                 nn = rules[(qir[i]["gatef"].n, qir[j]["gatef"].n)]
                 if nn == "i":
@@ -279,7 +268,8 @@ def merge(
     if output in ["qir"]:
         return qir
     elif output in ["tc", "circuit"]:
-        c: Any = type(circuit).from_qir(qir, circuit.circuit_param)  # type: ignore
+        params = circuit.circuit_param  # type: ignore
+        c: Any = type(circuit).from_qir(qir, params, allow_channel=True)  # type: ignore
         return c
 
 
@@ -333,5 +323,7 @@ def simple_compile(
         len1 = len(qir)
 
     # the instructions are all after the gates
-    c = type(circuit).from_qir(qir + circuit._extra_qir, circuit.circuit_param)
+    c = type(circuit).from_qir(
+        qir + circuit._extra_qir, circuit.circuit_param, allow_channel=True
+    )
     return (c, info)

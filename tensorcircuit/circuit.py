@@ -724,7 +724,6 @@ class Circuit(BaseCircuit):
             name: Optional[str] = None,
             **vars: float,
         ) -> None:
-            channel_parameters = dict(vars)
             kraus = krausf(**vars)
             if name is None:
                 name = getattr(kraus, "name", None)
@@ -734,12 +733,15 @@ class Circuit(BaseCircuit):
                 self.apply_general_kraus(kraus, *index, status=status, name=name)
             else:
                 self.unitary_kraus(kraus, *index, status=status, name=name)
-            if len(self._qir) > 0:
-                self._qir[-1]["name"] = name
-                self._qir[-1]["is_channel"] = True
-                self._qir[-1]["channel_f"] = krausf
-                self._qir[-1]["channel_parameters"] = channel_parameters
-                self._qir[-1]["channel_unitary"] = is_unitary
+            # the qir has the channel instead of the gate drawn from it
+            self._qir[-1] = {
+                "index": index,
+                "name": name,
+                "is_channel": True,
+                "channel_f": krausf,
+                "channel_parameters": vars,
+                "channel_unitary": is_unitary,
+            }
 
         return apply
 

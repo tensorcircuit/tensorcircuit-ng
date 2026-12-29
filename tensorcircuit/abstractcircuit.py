@@ -507,8 +507,8 @@ class AbstractCircuit:
         :param circuit_params: Extra circuit parameters.
         :type circuit_params: Optional[Dict[str, Any]]
         :param allow_channel: Whether to replay noise channels. If False, channel
-            entries are omitted, defaults to False. A state circuit keeps the outcome
-            of a channel if it is already drawn in the qir.
+            entries are omitted, defaults to False. A state circuit draws the
+            outcome of each channel again.
         :type allow_channel: bool, optional
         :return: The circuit have same gates and instructions in the qir.
         :rtype: Circuit
@@ -553,13 +553,7 @@ class AbstractCircuit:
     ) -> "AbstractCircuit":
         for d in qir:
             if d.get("is_channel", False):
-                if allow_channel and "gatef" in d and not getattr(c, "is_dm", False):
-                    # the gate drawn in a trajectory is kept together with its channel
-                    c.apply_general_variable_gate_delayed(d["gatef"], d["name"])(
-                        c, *d["index"], **d["parameters"], split=d.get("split")
-                    )
-                    c._qir[-1].update({k: d[k] for k in d if "channel" in k})
-                elif allow_channel:
+                if allow_channel:
                     c._apply_channel(d)
                 continue
             if "parameters" not in d:
@@ -836,17 +830,6 @@ class AbstractCircuit:
         if cls._is_record_instruction(d) or "index" not in d:
             return dict(d)
         return dict(d, index=[mapping[i] for i in d["index"]])
-
-    @staticmethod
-    def _undrawn(qir: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Copy the qir without the outcomes drawn for the channels, whose probabilities
-        depend on the state.
-        """
-        return [
-            {k: v for k, v in d.items() if k != "gatef" or not d.get("is_channel")}
-            for d in qir
-        ]
 
     def _shift_records(self, qir: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
@@ -1656,9 +1639,6 @@ class AbstractCircuit:
         qir = cls._merge_extra_qir(
             json2qir(jsonstr["qir"]), jsonstr.get("extra_qir", [])  # type: ignore
         )
-        if not getattr(cls, "is_dm", False):
-            # a state circuit only has the channels with a drawn outcome
-            qir = [d for d in qir if not d.get("is_channel", False) or "gatef" in d]
         c = cls.from_qir(qir, params, allow_channel=True)
         return c
 
@@ -1737,8 +1717,8 @@ class AbstractCircuit:
 
     def prepend(self, c: "AbstractCircuit") -> "AbstractCircuit":
         """
-        Prepend circuit ``c`` in place, preserving noise channels. In a state circuit those
-        of this circuit are drawn again, as they act on another state.
+        Prepend circuit ``c`` in place, preserving noise channels, which are drawn again in
+        a state circuit.
         The measurements of this circuit are recorded after the classical bits of ``c``,
         and its detectors keep referring to its own measurements.
 
@@ -1749,7 +1729,7 @@ class AbstractCircuit:
         """
         newc = self.from_qir(
             c.to_qir(enable_instruction=True)
-            + self._undrawn(c._shift_records(self.to_qir(enable_instruction=True))),
+            + c._shift_records(self.to_qir(enable_instruction=True)),
             self.circuit_param,
             allow_channel=True,
         )
@@ -1762,10 +1742,9 @@ class AbstractCircuit:
         """
         Append circuit ``c`` after this circuit in place.
 
-        Noise channels are preserved, in a state circuit those of ``c`` are drawn
-        again, as they act on another state. The measurements
-        of ``c`` are recorded after the classical bits of this circuit, and its
-        detectors keep referring to its own measurements.
+        Noise channels are preserved, and drawn again in a state circuit. The
+        measurements of ``c`` are recorded after the classical bits of this circuit, and
+        its detectors keep referring to its own measurements.
 
         :example:
 
@@ -1795,7 +1774,7 @@ class AbstractCircuit:
         if indices is not None:
             later = [self._remap_qubits(d, indices) for d in later]
         newc = self.from_qir(
-            self.to_qir(enable_instruction=True) + self._undrawn(later),
+            self.to_qir(enable_instruction=True) + later,
             self.circuit_param,
             allow_channel=True,
         )
@@ -1804,8 +1783,10 @@ class AbstractCircuit:
 
     def copy(self) -> "AbstractCircuit":
         """
-        Copy the circuit with its instructions and noise channels, whose drawn
-        outcomes are kept in a state circuit.
+        Copy the circuit with its instructions and noise channels, which are drawn again
+        in a state circuit. The outcomes returned by ``cond_measurement`` and
+        ``general_kraus`` are kept instead, and may be impossible after another draw of a
+        channel before them.
         """
         return self.from_qir(
             self.to_qir(enable_instruction=True),

@@ -202,26 +202,36 @@ def test_noise_with_existing_channels(backend, cls):
     status = tc.array_to_tensor(np.array([0.5, 0.5, 0.5, 0.5]), dtype="float32")
     noisy = circuit_with_noise(c, noise_conf, status=status)
     for restored in (noisy, noisy.copy(), cls.from_json(noisy.to_json())):
-        assert restored.gate_count() == noisy.gate_count()
+        assert restored.gate_summary() == noisy.gate_summary()
         np.testing.assert_allclose(
             tc.backend.numpy(restored.detector_probabilities()), [0.8, 0.2], atol=1e-5
         )
-        np.testing.assert_allclose(
-            tc.backend.numpy(restored.state()),
-            tc.backend.numpy(noisy.state()),
-            atol=1e-5,
-        )
+        if cls is not tc.Circuit:  # where the channels are drawn again
+            np.testing.assert_allclose(
+                tc.backend.numpy(restored.state()),
+                tc.backend.numpy(noisy.state()),
+                atol=1e-5,
+            )
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("jaxb")])
-def test_channel_outcome_in_rebuilt_circuits(backend):
+def test_channel_in_rebuilt_circuits(backend):
     damped = tc.Circuit(1)
     damped.amplitudedamping(0, gamma=1.0, p=1.0)
-    # the outcome drawn from |0> is impossible in |1>
-    c = tc.Circuit(1)
-    c.x(0)
-    c.append(damped)
-    np.testing.assert_allclose(c.probability(), [1.0, 0.0], atol=1e-5)
+    # the qir only has the channel, as the outcome depends on the state
+    (channel,) = damped.to_qir()
+    assert (
+        channel.keys()
+        == tc.DMCircuit.from_qir([channel], allow_channel=True).to_qir()[0].keys()
+    )
+    for circuit in (damped, damped.copy(), tc.Circuit.from_json(damped.to_json())):
+        for flip in (False, True):
+            c = tc.Circuit(1)
+            if flip:
+                c.x(0)
+            c.append(circuit)
+            np.testing.assert_allclose(c.state(), [1.0, 0.0], atol=1e-5)
+            assert [d["name"] for d in c.to_qir()][-1] == channel["name"]
     leaked = tc.DMCircuit(1, leakage=True)
     leaked.x(0)
     leaked.leakage(0, p=1.0)

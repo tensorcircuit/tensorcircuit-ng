@@ -28,7 +28,9 @@
 
 - Readout mitigation with `method="square"` now uses a projected least-squares solver and warns if the iteration limit is reached before its simplex optimality criterion.
 
-- `copy`, `append`, `prepend` and JSON of `Circuit` now keep noise channels, which were dropped.
+- `copy`, `append`, `prepend` and JSON of `Circuit` now keep noise channels, which were dropped, and draw them again. The QIR of `Circuit` has only the channel, as that of `DMCircuit`, without the drawn gate.
+
+- `simple_compile` and randomized compiling now keep noise channels.
 
 ### Fixed
 
