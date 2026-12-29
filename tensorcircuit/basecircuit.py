@@ -9,7 +9,7 @@ Note:
 # pylint: disable=invalid-name
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
-from functools import partial
+from functools import partial, reduce
 import logging
 
 import numpy as np
@@ -418,6 +418,8 @@ class BaseCircuit(AbstractCircuit):
             newdang = edge1 + edge2
         occupied = set()
         for op, index in ops:
+            # a qubit observable is zero on leaked qubits
+            op = self._embed_kraus([op])[0]
             if not isinstance(op, tn.Node):
                 # op is only a matrix
                 op = backend.reshaped(op, d=self._d)
@@ -653,10 +655,12 @@ class BaseCircuit(AbstractCircuit):
         ]
 
     def _embed_kraus(self, kraus: Sequence[Any], is_unitary: bool = False) -> Any:
+        if not self._leakage:
+            return kraus
         k = kraus[0]
         shape = backend.shape_tuple(k.tensor if isinstance(k, tn.Node) else k)
         # the size is a power of 4 for qubit operators, and of 9 with leaked levels
-        if not self._leakage or int(np.prod(shape)) % 3 == 0:
+        if int(np.prod(shape)) % 3 == 0:
             return kraus
         if getattr(kraus, "name", None) == "reset":
             return self._reset_kraus({})
@@ -1812,10 +1816,11 @@ class BaseCircuit(AbstractCircuit):
         if noise_conf is None:
             inputs_nodes, _ = self._copy_state_tensor()
             inputs = inputs_nodes[0].tensor
+            params = {"leakage": True} if self._leakage else {}
             if self.is_dm is False:
-                c = type(self)(self._nqubits, inputs=inputs)  # type: ignore
+                c = type(self)(self._nqubits, inputs=inputs, **params)  # type: ignore
             else:
-                c = type(self)(self._nqubits, dminputs=inputs)  # type: ignore
+                c = type(self)(self._nqubits, dminputs=inputs, **params)  # type: ignore
             if x is None:
                 x = []
             if y is None:
@@ -1839,6 +1844,30 @@ class BaseCircuit(AbstractCircuit):
             x = list(x)
             y = list(y)
             z = list(z)
+            if self._leakage:
+                # the product of signs for each basis state, 0 with any leaked qubit
+                sites = [i % self._nqubits for i in x + y + z]
+                signs = [
+                    np.array([1, -1, 0] if i in sites else [1, 1, 1])
+                    for i in range(self._nqubits)
+                ]
+                values = backend.cast(
+                    backend.convert_to_tensor(reduce(np.kron, signs)), rdtypestr
+                )
+                if shots is None:
+                    p = backend.cast(p, rdtypestr)
+                    return backend.sum(p * values) / backend.sum(p)
+                mc = measurement_counts(
+                    p,
+                    counts=shots,
+                    format="sample_int",
+                    random_generator=random_generator,
+                    status=status,
+                    jittable=True,
+                    is_prob=True,
+                    dim=self._d,
+                )
+                return backend.mean(backend.gather1d(values, mc))
             if shots is None:
                 mc = measurement_counts(
                     p,
@@ -1905,19 +1934,20 @@ class BaseCircuit(AbstractCircuit):
             nqubit = len(readout_error)  # type: ignore
         readoutlist = []
         for i in range(nqubit):
-            readoutlist.append(
-                [
-                    [readout_error[i][0], 1 - readout_error[i][1]],  # type: ignore
-                    [1 - readout_error[i][0], readout_error[i][1]],  # type: ignore
-                ]
-            )
+            p0, p1 = readout_error[i][0], readout_error[i][1]  # type: ignore
+            if self._leakage:  # leaked qubits remain in the leaked level
+                readoutlist.append(
+                    [[p0, 1 - p1, 0.0], [1 - p0, p1, 0.0], [0.0, 0.0, 1.0]]
+                )
+            else:
+                readoutlist.append([[p0, 1 - p1], [1 - p0, p1]])
         readoutlist = backend.cast(
             backend.convert_to_tensor(readoutlist), dtype=rdtypestr
         )
 
         ms = [Gate(readoutlist[i]) for i in range(nqubit)]
         p = backend.cast(p, rdtypestr)
-        p = Gate(backend.reshape2(p))
+        p = Gate(backend.reshaped(p, self._d))
         for i in range(nqubit):
             ms[i][1] ^ p[i]
         nodes = ms + [p]

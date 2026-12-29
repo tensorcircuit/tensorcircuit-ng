@@ -714,3 +714,38 @@ def test_leakage_network_gates(backend, gate, highp):
         return c.detector_probabilities()
 
     np.testing.assert_allclose(probabilities(False), probabilities(True), atol=1e-8)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+@pytest.mark.parametrize("cls", [tc.Circuit, tc.DMCircuit])
+def test_leakage_expectation(backend, cls, highp):
+    state = np.arange(1, 10) * np.exp(1j * np.arange(9))
+    state /= np.linalg.norm(state)
+    c = cls(2, inputs=tc.array_to_tensor(state), leakage=True)
+    unleaked = state.reshape([3, 3])[:2, :2].reshape([-1])
+    x = np.array([[0, 1], [1, 0]])
+    y = np.array([[0, -1j], [1j, 0]])
+    xy = np.kron(x, y)
+    expected = np.real(unleaked.conj() @ xy @ unleaked)
+    for value in (
+        c.expectation_ps(x=[0], y=[1]),
+        c.expectation((tc.gates.x(), [0]), (tc.gates.y(), [1])),
+        c.expectation((tc.array_to_tensor(xy), [0, 1])),
+        c.sample_expectation_ps(x=[0], y=[1]),
+    ):
+        np.testing.assert_allclose(tc.backend.numpy(value), expected, atol=1e-8)
+    # only the measured qubit must be unleaked
+    probs = np.abs(state.reshape([3, 3])) ** 2
+    expected = np.sum(probs[0] - probs[1])
+    np.testing.assert_allclose(
+        tc.backend.numpy(c.expectation_ps(z=[0])), expected, atol=1e-8
+    )
+    readout = [[0.9, 0.8], [0.7, 0.6]]
+    status = tc.array_to_tensor((np.arange(20000) + 0.5) / 20000, dtype="float64")
+    noisy = np.sum(0.8 * probs[0] - 0.6 * probs[1])
+    for kws, value, atol in (
+        ({"shots": 20000, "status": status}, expected, 1e-3),
+        ({"readout_error": readout}, noisy, 1e-8),
+    ):
+        result = tc.backend.numpy(c.sample_expectation_ps(z=[0], **kws))
+        np.testing.assert_allclose(result, value, atol=atol)

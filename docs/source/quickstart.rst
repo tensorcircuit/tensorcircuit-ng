@@ -535,7 +535,7 @@ Density matrix simulator ``tc.DMCircuit`` simulates the noise in a full form, bu
 
 **Leakage:**
 
-With ``leakage=True``, each qubit of ``tc.Circuit`` and ``tc.DMCircuit`` has an additional leaked level. Gates and channels are still those of qubits, and act trivially when any of their qubits is leaked.
+With ``leakage=True``, each qubit of ``tc.Circuit`` and ``tc.DMCircuit`` has an additional leaked level. Gates and channels are still those of qubits, and act trivially when any of their qubits is leaked. Observables are also those of qubits, and leaked qubits contribute 0 to the expectation.
 
 .. code-block:: python
 
