@@ -1184,16 +1184,23 @@ class BaseCircuit(AbstractCircuit):
             if d.get("is_channel", False):
                 kraus = d["channel_f"](**d.get("channel_parameters", {}))
             elif not d.get("instruction", False):
-                kraus = [d["gatef"](**d.get("parameters", {}))]
+                gate = d["gatef"](**d.get("parameters", {}))
+                if not self._is_qubit_gate(gate) or len(d["index"]) > 3:
+                    return None  # the superoperator of a larger gate is too expensive
+                if not isinstance(gate, tn.Node):
+                    gate = Gate(gate.copy().eval())
+                if d.get("diagonal", False):
+                    unitary = backend.diagflat(backend.reshape(gate.tensor, [-1]))
+                    gate = Gate(backend.reshape2(unitary))
+                kraus = [gate]
             elif name in ["DEPOLARIZING", "PAULI"]:
                 params = d.get("parameters", d)
                 p3 = [params.get(k, 0.0) for k in ("px", "py", "pz")]
                 kraus = channels.depolarizingchannel(*p3)
             if kraus is not None:
                 if getattr(kraus, "name", None) not in ["leakage", "leakedphase"]:
-                    if d.get("diagonal", False) or not all(
-                        isinstance(k, tn.Node) and set(k.tensor.shape) == {2}
-                        for k in kraus
+                    if not all(
+                        isinstance(k, tn.Node) and self._is_qubit_gate(k) for k in kraus
                     ):
                         return None
                     kraus = self._embed_kraus(

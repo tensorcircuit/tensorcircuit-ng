@@ -592,6 +592,25 @@ def embed_kraus(kraus: Sequence[Gate], is_unitary: bool = False) -> Sequence[Gat
     )
 
 
+def embed_diagonal(diag: Tensor) -> Tensor:
+    """
+    Same as :func:`embed_kraus` for the diagonal elements of a diagonal qubit gate.
+
+    :param diag: diagonal elements on qubits
+    :type diag: Tensor
+    :return: diagonal elements with dimension 3 for each leg, 1 when any qubit is leaked
+    :rtype: Tensor
+    """
+    diag = backend.reshape(backend.cast(diag, dtypestr), [-1])
+    n = int(np.log2(diag.shape[0]) + 1e-9)
+    unleaked = np.all(np.indices([3] * n).reshape([n, -1]) < 2, axis=0)
+    # positions in the original elements, the additional last one is for leaked qubits
+    index = np.where(unleaked, np.cumsum(unleaked) - 1, 2**n)
+    elements = backend.concat([diag, backend.ones([1], dtype=dtypestr)])
+    embedded = backend.gather1d(elements, backend.convert_to_tensor(index))
+    return backend.reshape(embedded, [3] * n)
+
+
 def leakage_basis() -> Any:
     """
     The five components of the density matrix of a qubit with a leaked level that remain

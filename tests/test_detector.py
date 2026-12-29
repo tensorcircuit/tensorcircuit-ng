@@ -675,3 +675,42 @@ def test_leakage_circuit_semantics(backend):
     assert restored.circuit_param["leakage"]
     with pytest.raises(ValueError):
         tc.Circuit(1, dim=3, leakage=True)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+@pytest.mark.parametrize("gate", ["multicontrol", "diagonal", "rzm", "cmz"])
+def test_leakage_network_gates(backend, gate, highp):
+    params = {
+        "multicontrol": {"unitary": tc.gates.y(), "ctrl": [1, 0]},
+        "diagonal": {"diag": np.exp(1j * np.arange(8))},
+        "rzm": {"theta": 0.4},
+        "cmz": {},
+    }[gate]
+
+    def output(state, **kws):
+        c = tc.Circuit(3, inputs=tc.array_to_tensor(state), **kws)
+        getattr(c, gate)(0, 1, 2, **params)
+        return tc.backend.numpy(c.state())
+
+    state = np.arange(1, 28) * np.exp(1j * np.arange(27))
+    unleaked = np.all(np.indices([3] * 3).reshape([3, -1]) < 2, axis=0)
+    expected = state.copy()
+    expected[unleaked] = output(state[unleaked])
+    np.testing.assert_allclose(output(state, leakage=True), expected, atol=1e-8)
+
+    def probabilities(extra):
+        c = tc.DMCircuit(3, leakage=True)
+        for q in range(3):
+            c.rx(q, theta=0.5 + q)
+            c.leakage(q, p=0.3)
+        getattr(c, gate)(0, 1, 2, **params)
+        if extra:  # turns off the compressed network
+            c.any(0, unitary=np.eye(3))
+        for q in range(3):
+            c.h(q)
+            c.measure_instruction(q)
+            c.detector_instruction([q])
+        assert (c._build_leakage_tn(c.to_qir(enable_instruction=True)) is None) == extra
+        return c.detector_probabilities()
+
+    np.testing.assert_allclose(probabilities(False), probabilities(True), atol=1e-8)

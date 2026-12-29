@@ -25,7 +25,7 @@ import tensornetwork as tn
 from . import gates
 from .cons import backend, dtypestr
 from .quantum import QuOperator
-from .channels import embed_kraus
+from .channels import embed_diagonal, embed_kraus
 from .interfaces.tensortrans import tensor_to_numpy
 from .utils import is_sequence
 from .vis import qir2tex
@@ -130,15 +130,24 @@ class AbstractCircuit:
         """
         raise NotImplementedError
 
-    def _embed_gate(self, gate: Any) -> Any:
+    @staticmethod
+    def _is_qubit_gate(gate: Any) -> bool:
+        edges = gate.edges if isinstance(gate, tn.Node) else gate.out_edges
+        return all(e.dimension == 2 for e in edges)
+
+    def _embed_gate(self, gate: Any, diagonal: bool = False) -> Any:
         # a qubit gate acts trivially when any of its qubits is leaked
-        if (
-            self._leakage
-            and isinstance(gate, tn.Node)
-            and all(d == 2 for d in gate.tensor.shape)
-        ):
-            gate = embed_kraus([gate], is_unitary=True)[0]
-        return gate
+        if not self._leakage or not self._is_qubit_gate(gate):
+            return gate
+        if diagonal:
+            diag = gate.tensor if isinstance(gate, tn.Node) else gate.copy().eval()
+            return gates.Gate(embed_diagonal(diag))
+        if isinstance(gate, tn.Node):
+            return embed_kraus([gate], is_unitary=True)[0]
+        # gates in the form of a network are contracted first
+        dense = embed_kraus([gates.Gate(gate.copy().eval())], is_unitary=True)[0].tensor
+        n = len(gate.out_edges)
+        return QuOperator.from_tensor(dense, range(n), range(n, 2 * n))
 
     @staticmethod
     def apply_general_variable_gate_delayed(
@@ -164,6 +173,11 @@ class AbstractCircuit:
             if name in diaggates or localname in diaggates:
                 if "dim" not in vars:
                     vars["dim"] = self._d
+                    if self._leakage and (
+                        name != "diagonal"
+                        or backend.sizen(vars["diag"]) == 2 ** len(index)
+                    ):
+                        vars["dim"] = 2
                 if name in ["rzm", "cmz"] and "n" not in vars:
                     vars["n"] = len(index)
             if name == "any" and self._d != 2 and vars.get("dim") is None:
@@ -174,7 +188,7 @@ class AbstractCircuit:
                     if backend.sizen(u) == 4 ** len(index):
                         vars["dim"] = 2
 
-            gate = self._embed_gate(gatef(**vars))
+            gate = self._embed_gate(gatef(**vars), diagonal)
 
             self.apply_general_gate(
                 gate,
