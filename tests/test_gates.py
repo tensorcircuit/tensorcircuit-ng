@@ -3,6 +3,7 @@ import os
 import numpy as np
 import pytest
 from pytest_lazyfixture import lazy_fixture as lf
+from scipy.linalg import expm
 
 thisfile = os.path.abspath(__file__)
 modulepath = os.path.dirname(os.path.dirname(thisfile))
@@ -15,6 +16,21 @@ def test_rgate(highp):
     np.testing.assert_almost_equal(
         tc.gates.r_gate(1, 2, 3).tensor, tc.gates.rgate_theoretical(1, 2, 3).tensor
     )
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_rotation_gates_of_real_and_complex_angles(backend, highp):
+    x, y = tc.gates._x_matrix, tc.gates._y_matrix
+    for angle in [1, 0.7, np.array(0.7), 0.7 + 0.4j]:
+        for theta in [angle, tc.backend.convert_to_tensor(angle)]:
+            for gate, generator in [("rx", x), ("ry", y), ("rxx", np.kron(x, x))]:
+                np.testing.assert_allclose(
+                    tc.backend.numpy(
+                        tc.backend.reshapem(getattr(tc.gates, gate)(theta=theta).tensor)
+                    ),
+                    expm(-0.5j * angle * generator),
+                    atol=1e-7,
+                )
 
 
 # regression test for jax 0.10.0

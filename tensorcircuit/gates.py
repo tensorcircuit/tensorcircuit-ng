@@ -20,7 +20,7 @@ except ImportError:  # np2.0 compatibility
 import tensornetwork as tn
 from scipy.stats import unitary_group
 
-from .cons import backend, dtypestr, npdtype
+from .cons import backend, dtypestr, npdtype, rdtypestr
 from .utils import arg_alias
 
 thismodule = sys.modules[__name__]
@@ -287,6 +287,22 @@ def num_to_tensor(*num: Union[float, Tensor], dtype: Optional[str] = None) -> An
 
 
 array_to_tensor = num_to_tensor
+
+
+def _cos_sin(theta: Union[float, Tensor], scale: float = 1.0) -> Tuple[Tensor, Tensor]:
+    """
+    Cosine and sine of ``scale * theta`` in the complex dtype. They are evaluated with real
+    numbers unless ``theta`` is complex, as XLA expands the complex functions into many more
+    operations, which dominate the jit compilation time of circuits with many rotations.
+    """
+    if not backend.is_tensor(theta):
+        theta = backend.convert_to_tensor(theta)
+    is_complex = "complex" in backend.dtype(theta)
+    theta = backend.cast(theta, dtypestr if is_complex else rdtypestr) * scale
+    return (
+        backend.cast(backend.cos(theta), dtypestr),
+        backend.cast(backend.sin(theta), dtypestr),
+    )
 
 
 class GateF:
@@ -694,8 +710,8 @@ def rx_gate(theta: float = 0.0) -> Gate:
     :rtype: Gate
     """
     i, x = array_to_tensor(_i_matrix, _x_matrix)
-    theta = num_to_tensor(theta)
-    unitary = backend.cos(theta / 2.0) * i - backend.i() * backend.sin(theta / 2.0) * x
+    c, s = _cos_sin(theta, 0.5)
+    unitary = c * i - backend.i() * s * x
     return Gate(unitary)
 
 
@@ -712,8 +728,8 @@ def ry_gate(theta: float = 0.0) -> Gate:
     :rtype: Gate
     """
     i, y = array_to_tensor(_i_matrix, _y_matrix)
-    theta = num_to_tensor(theta)
-    unitary = backend.cos(theta / 2.0) * i - backend.i() * backend.sin(theta / 2.0) * y
+    c, s = _cos_sin(theta, 0.5)
+    unitary = c * i - backend.i() * s * y
     return Gate(unitary)
 
 
@@ -730,8 +746,8 @@ def rz_gate(theta: float = 0.0) -> Gate:
     :rtype: Gate
     """
     i, z = array_to_tensor(_i_matrix, _z_matrix)
-    theta = num_to_tensor(theta)
-    unitary = backend.cos(theta / 2.0) * i - backend.i() * backend.sin(theta / 2.0) * z
+    c, s = _cos_sin(theta, 0.5)
+    unitary = c * i - backend.i() * s * z
     return Gate(unitary)
 
 
@@ -932,16 +948,15 @@ def exponential_gate_unity(
     :return: Exponential Gate
     :rtype: Gate
     """
-    theta, unitary = num_to_tensor(theta, unitary)
+    unitary = num_to_tensor(unitary)
     size = int(reduce(mul, unitary.shape))
     n = int(np.log2(size))
     i = np.eye(2 ** (int(n / 2)))
     i_reshaped = i.reshape([2] * n)
     unitary = backend.reshape(unitary, [2] * n)
     it = array_to_tensor(i_reshaped)
-    if half is True:
-        theta = theta / 2.0
-    mat = backend.cos(theta) * it - 1.0j * backend.sin(theta) * unitary
+    c, s = _cos_sin(theta, 0.5 if half is True else 1.0)
+    mat = c * it - 1.0j * s * unitary
     return Gate(mat, name="exp1-" + name)
 
 

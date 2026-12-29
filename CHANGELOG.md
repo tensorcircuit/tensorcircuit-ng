@@ -56,6 +56,8 @@
 
 - `torch_interface` with the TensorFlow backend no longer fails on `float64` scalar outputs, or aborts on sliced inputs with `enable_dlpack=True`.
 
+- Speed up JAX jit compilation of circuits with many rotation gates, whose real angles are no longer evaluated by complex functions.
+
 ## v1.11.0
 
 ### Changed
