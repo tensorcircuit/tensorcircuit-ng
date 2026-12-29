@@ -99,6 +99,7 @@ def prune_ddcircuit(c: Any, qlist: List[int]) -> Any:
     :return: new circuit
     :rtype: Any
     """
+    _check_noiseless(c)
     kept = []
     for d in c.to_qir(enable_instruction=True):
         if d.get("instruction", False):

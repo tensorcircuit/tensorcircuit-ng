@@ -477,6 +477,8 @@ def test_qem_rejects_simulated_noise(npb, leakage):
     methods = [
         lambda: apply_zne(c, None, None),
         lambda: apply_dd(c, None, ["X", "X"]),
+        lambda: qem.prune_ddcircuit(c, [0]),
+        lambda: qem.prune_ddcircuit(c, [1]),
         lambda: apply_rc(c, None),
         lambda: qem.mitigators.Twirl(2).expand(c),
         lambda: qem.mitigators.CDR(2).expand(c),
