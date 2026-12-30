@@ -42,7 +42,7 @@ tensorflow = ["tensorflow"]
 jax = ["jax", "jaxlib"]
 torch = ["torch"]
 qiskit = ["qiskit", "symengine"]
-cloud = ["qiskit", "mthree<2.8"]
+cloud = ["qiskit", "mthree"]
 
 [tool.setuptools]
 include-package-data = true

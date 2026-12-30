@@ -58,6 +58,8 @@
 
 - Speed up JAX jit compilation of circuits with many rotation gates, whose real angles are no longer evaluated by complex functions.
 
+- Readout mitigation with the M3 methods supports mthree 2.8 and later.
+
 ## v1.11.0
 
 ### Changed

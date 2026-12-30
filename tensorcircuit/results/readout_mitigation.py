@@ -27,6 +27,7 @@ try:
                 from mthree.matvec import M3MatVec
                 from mthree.exceptions import M3Error
                 from mthree.classes import QuasiCollection
+                from mthree.mitigation import M3Mitigation
 
     mthree_installed = True
 except ImportError:
@@ -162,15 +163,6 @@ class ReadoutMit:
             calmatrix = np.kron(calmatrix, self.single_qubit_cals[qubits[i]])  # type: ignore
         self.calmatrix = calmatrix  # type: ignore
         return calmatrix
-
-    def _form_cals(self, qubits):  # type: ignore
-        qubits = np.asarray(qubits, dtype=int)
-        cals = np.zeros(4 * qubits.shape[0], dtype=float)
-
-        # Reverse index qubits for easier indexing later
-        for kk, qubit in enumerate(qubits[::-1]):
-            cals[4 * kk : 4 * kk + 4] = self.single_qubit_cals[qubit].ravel()  # type: ignore
-        return cals
 
     def local_miti_readout_circ(self) -> List[Circuit]:
         """
@@ -821,14 +813,14 @@ class ReadoutMit:
                 + " number of qubits ({})".format(num_bits)
             )
 
-        cals = self._form_cals(qubits)
+        cals = M3Mitigation._form_cals(self, qubits)
         A, counts, _ = _reduced_cal_matrix(counts, cals, num_bits, distance)
         return A, counts
 
     def _direct_solver(  # type: ignore
         self, counts, qubits, distance=None, return_mitigation_overhead=False
     ):
-        cals = self._form_cals(qubits)
+        cals = M3Mitigation._form_cals(self, qubits)
         num_bits = len(qubits)
         A, sorted_counts, col_norms = _reduced_cal_matrix(
             counts, cals, num_bits, distance
@@ -853,13 +845,13 @@ class ReadoutMit:
         callback=None,
         return_mitigation_overhead=False,
     ):
-        cals = self._form_cals(qubits)
+        cals = M3Mitigation._form_cals(self, qubits)
         M = M3MatVec(dict(counts), cals, distance)
         L = spla.LinearOperator(
             (M.num_elems, M.num_elems),
             matvec=M.matvec,
             rmatvec=M.rmatvec,
-            dtype=np.float64,
+            dtype=cals.dtype,
         )
         diags = M.get_diagonal()
 
@@ -867,7 +859,9 @@ class ReadoutMit:
             out = x / diags
             return out
 
-        P = spla.LinearOperator((M.num_elems, M.num_elems), precond_matvec)
+        P = spla.LinearOperator(
+            (M.num_elems, M.num_elems), precond_matvec, dtype=cals.dtype
+        )
         vec = counts_to_vector(M.sorted_counts)
         if int(scipy.__version__.split(".")[1]) >= 14:
             # API change since scipy 1.14
