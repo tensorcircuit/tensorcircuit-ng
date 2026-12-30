@@ -94,6 +94,16 @@ def test_count_labels():
     assert counts.vec2count(v, prune=True) == {"10": 0.5}
 
 
+def test_count2vec_case_aliases():
+    counts_by_label = {"A": 2, "a": 3, "0": 5}
+    expected = np.zeros(16)
+    expected[[0, 10]] = 5
+    np.testing.assert_array_equal(
+        counts.count2vec(counts_by_label, normalization=False, dim=16), expected
+    )
+    np.testing.assert_allclose(counts.count2vec(counts_by_label, dim=16), expected / 10)
+
+
 def test_kl():
     a = {"00": 512, "11": 512}
     assert counts.kl_divergence(a, a) == 0

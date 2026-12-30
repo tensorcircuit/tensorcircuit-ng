@@ -104,6 +104,7 @@ def count2vec(
 
     Support:
       - base-d string (d <= 36), characters taken from 0-9A-Z (case-insensitive)
+        Counts for labels differing only in case are added together.
         For example:
           qubit: '0101'
           qudit: '012' or '09A' (A represents 10, which means [0, 9, 10])
@@ -138,7 +139,8 @@ def count2vec(
     idx = np.zeros(len(labels), dtype=np.int64)
     for digit in _decode_basis_labels(labels, n, dim).T:
         idx = idx * dim + digit
-    prob[idx] = np.array(list(count.values()), dtype=float) / shots
+    # Case-insensitive labels can map different keys to the same bin.
+    np.add.at(prob, idx, np.array(list(count.values()), dtype=float) / shots)
 
     return prob
 
