@@ -228,6 +228,8 @@ def heisenberg_measurements(
         H = \sum_{e\in g} w_e (h_{xx} X_{e1}X_{e2} + h_{yy} Y_{e1}Y_{e2} + h_{zz} Z_{e1}Z_{e2})
          + \sum_{v\in g} (h_x X_v + h_y Y_v + h_z Z_v)
 
+    where :math:`w_e` is the ``"weight"`` attribute of edge :math:`e`, defaulting to 1.
+
     :example:
 
     .. code-block:: python
@@ -260,18 +262,19 @@ def heisenberg_measurements(
     """
     loss = 0.0
     for e in g.edges:
+        w = g[e[0]][e[1]].get("weight", 1.0)
         loss += (
-            g[e[0]][e[1]]["weight"]
+            w
             * hzz
             * c.expectation((G.z(), [e[0]]), (G.z(), [e[1]]), reuse=reuse)  # type: ignore
         )
         loss += (
-            g[e[0]][e[1]]["weight"]
+            w
             * hyy
             * c.expectation((G.y(), [e[0]]), (G.y(), [e[1]]), reuse=reuse)  # type: ignore
         )
         loss += (
-            g[e[0]][e[1]]["weight"]
+            w
             * hxx
             * c.expectation((G.x(), [e[0]]), (G.x(), [e[1]]), reuse=reuse)  # type: ignore
         )

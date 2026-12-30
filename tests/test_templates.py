@@ -3,6 +3,7 @@
 import os
 import sys
 
+import networkx as nx
 import numpy as np
 import pytest
 from pytest_lazyfixture import lazy_fixture as lf
@@ -433,8 +434,6 @@ def test_qaoa_template(backend):
 
 
 def test_heisenberg_measurements_noncontiguous_graph():
-    import networkx as nx
-
     g = nx.Graph()
     g.add_nodes_from([0, 2, 4])
     for n in g.nodes:
@@ -451,6 +450,14 @@ def test_heisenberg_measurements_noncontiguous_graph():
         c, g, hzz=0.0, hxx=0.0, hyy=0.0, hz=1.0
     )
     np.testing.assert_allclose(tc.backend.numpy(energy), -3.0, atol=1e-5)
+
+
+def test_heisenberg_measurements_unweighted_graph(npb):
+    c = tc.Circuit(3)
+    c.x(1)
+
+    energy = tc.templates.measurements.heisenberg_measurements(c, nx.path_graph(3))
+    np.testing.assert_allclose(tc.backend.numpy(energy), -2.0, atol=1e-5)
 
 
 def test_state_wrapper():
