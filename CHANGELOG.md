@@ -60,6 +60,8 @@
 
 - Readout mitigation with the M3 methods supports mthree 2.8 and later.
 
+- Parameter expressions of Qiskit 2 circuits can be translated under `jit` of the TensorFlow backend.
+
 ## v1.11.0
 
 ### Changed

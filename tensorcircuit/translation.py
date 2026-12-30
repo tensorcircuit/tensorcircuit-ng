@@ -395,7 +395,7 @@ def _translate_qiskit_params(
                 continue
 
             # note "sym" != "sim"
-            expr = p.sympify().simplify()
+            expr = p.sympify()
             if isinstance(expr, symengine.Expr):  # qiskit uses symengine if available
                 expr = expr._sympy_()  # sympy.Expr
 
