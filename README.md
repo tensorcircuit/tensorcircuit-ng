@@ -382,6 +382,7 @@ TensorCircuit-NG is open source, released under the Apache License, Version 2.0.
     </tr>
     <tr>
       <td align="center" valign="top" width="16.66%"><a href="https://github.com/ArunSiddardha"><img src="https://avatars.githubusercontent.com/u/80515168?v=4&size=100" width="100px" height="100px" alt="ArunSiddardha"/><br /><sub><b>ArunSiddardha</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=ArunSiddardha" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=ArunSiddardha" title="Tests">⚠️</a></td>
+      <td align="center" valign="top" width="16.66%"><a href="https://github.com/rasidi3112"><img src="https://avatars.githubusercontent.com/u/129738392?v=4&size=100" width="100px" height="100px" alt="Ahmad-Rasidi"/><br /><sub><b>Ahmad-Rasidi</b></sub></a><br /><a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=rasidi3112" title="Code">💻</a> <a href="https://github.com/tensorcircuit/tensorcircuit-ng/commits?author=rasidi3112" title="Tests">⚠️</a></td>
     </tr>
   </tbody>
 </table>
