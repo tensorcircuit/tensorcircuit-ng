@@ -34,6 +34,8 @@
 
 ### Fixed
 
+- `count2vec` now adds counts for qudit labels that differ only in case.
+
 - `sample_detector` and `sample_measurements` of `Circuit` now draw every noise channel independently for each shot and control it by `seed` and `status`. Non-Pauli channels such as `amplitudedamping` shared one draw in a batch or raised an error with JAX; `status` now takes one number for each channel.
 
 - `circuit_with_noise` now keeps measurements, resets, detectors and existing noise channels of the circuit, and works with `diagonal`, `rzm` and `cmz`. `NoiseConf.channel_count` and `status` include the existing channels.
