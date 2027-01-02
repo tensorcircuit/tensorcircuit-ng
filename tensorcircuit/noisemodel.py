@@ -136,6 +136,7 @@ class NoiseConf:
             return not d.get("instruction", False) and condition(d)
 
         self.nc.append((name, gate_condition, kraus))
+        self.has_quantum = True
 
     def channel_count(self, c: Circuit) -> int:
         """

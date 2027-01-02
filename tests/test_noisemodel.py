@@ -184,6 +184,20 @@ def test_noise_keeps_instructions(backend, cls):
 
 
 @pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
+def test_condition_noise_alone(backend):
+    c = tc.DMCircuit(1)
+    c.x(0)
+    noise_conf = NoiseConf()
+    noise_conf.add_noise_by_condition(
+        lambda d: d["name"] == "x", tc.channels.amplitudedampingchannel(0.25, 1.0)
+    )
+    value = expectation_noisfy(c, (tc.gates.z(), [0]), noise_conf=noise_conf)
+    np.testing.assert_allclose(tc.backend.numpy(value), -0.5, atol=1e-5)
+    value = sample_expectation_ps_noisfy(c, z=[0], noise_conf=noise_conf)
+    np.testing.assert_allclose(tc.backend.numpy(value), -0.5, atol=1e-5)
+
+
+@pytest.mark.parametrize("backend", [lf("npb"), lf("tfb"), lf("jaxb"), lf("torchb")])
 @pytest.mark.parametrize("cls", [tc.Circuit, tc.DMCircuit])
 def test_noise_with_existing_channels(backend, cls):
     c = cls(2, leakage=True)
