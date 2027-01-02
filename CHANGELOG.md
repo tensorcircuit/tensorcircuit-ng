@@ -38,6 +38,8 @@
 
 - `circuit_with_noise` now keeps measurements, resets, detectors and existing noise channels of the circuit, and works with `diagonal`, `rzm` and `cmz`. `NoiseConf.channel_count` and `status` include the existing channels.
 
+- `expectation_noisfy` and `sample_expectation_ps_noisfy` no longer ignore the noise of a `NoiseConf` that only uses `add_noise_by_condition`.
+
 - Detector probabilities with TensorFlow no longer fail when a two-qubit channel is followed by another gate and a measurement.
 
 - Detector probabilities and samples that are rebuilt from the recorded operations raise an error after `post_select` and `apply_superoperator`, which were silently dropped.
